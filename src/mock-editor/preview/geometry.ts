@@ -64,7 +64,6 @@ export function nodeAt(
 	return null;
 }
 
-/** The main axis of the box that lays out a parent's children, from its computed style. */
 function axisOf(map: DomMap, parent: ElementNode): Axis {
 	const firstChild = parent.children
 		.map((child) => map.get(child.id)?.[0])

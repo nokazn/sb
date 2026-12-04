@@ -122,7 +122,6 @@ const center = (box: Box) => ({
 	y: box.y + box.height / 2,
 });
 
-/** Page coordinates of the elements matching a selector in the preview. */
 async function boxesIn(page: Page, frame: Frame, selector: string) {
 	const frameBox = await (
 		await page.$("#storybook-preview-iframe")
