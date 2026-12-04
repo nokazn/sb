@@ -1,0 +1,435 @@
+/**
+ * End-to-end check of on-canvas editing: starts `storybook dev`, drives headless Chrome through
+ * edit, palette drop, prop edits, typing, move, undo, redo and save, then checks the saved CSF and
+ * the rendered story. Screenshots and the saved diff go to e2e-output/.
+ */
+import assert from "node:assert/strict";
+import { type ChildProcess, spawn } from "node:child_process";
+import { existsSync } from "node:fs";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { diff, isDeepStrictEqual } from "node:util";
+import puppeteer, { type Frame, type Page } from "puppeteer-core";
+
+const projectRoot = join(import.meta.dirname, "..");
+const outputDirectory = join(projectRoot, "e2e-output");
+const mockDirectory = join(projectRoot, "mocks/__e2e__");
+const mockPath = join(mockDirectory, "Checkout.stories.tsx");
+const port = Number(process.env.E2E_PORT ?? 6206);
+const baseUrl = `http://localhost:${port}`;
+const storyId = "mocks-e2e-checkout--default";
+const chromePath =
+	process.env.CHROME_PATH ??
+	"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+
+const original = `import type { Meta, StoryObj } from "@storybook/react-vite";
+import { Button } from "../../src/components/Button.tsx";
+import { Card } from "../../src/components/Card.tsx";
+import { Stack } from "../../src/components/Stack.tsx";
+
+const meta = {
+	title: "Mocks/E2E Checkout",
+	decorators: [
+		(Story) => (
+			<div data-meta-decorator style={{ outline: "2px dashed #a855f7" }}>
+				<Story />
+			</div>
+		),
+	],
+} satisfies Meta;
+export default meta;
+
+export const Default: StoryObj = {
+	render: () => (
+		<Stack direction="vertical" gap={12}>
+			<Card title="Checkout">
+				<Stack direction="horizontal" gap={8}>
+					<Button label="Pay" variant="primary" />
+					<Button label="Cancel" variant="secondary" />
+				</Stack>
+			</Card>
+			<Button label="Help" variant="secondary" />
+		</Stack>
+	),
+};
+`;
+
+const expectedSaved = original
+	.replace(
+		'import { Stack } from "../../src/components/Stack.tsx";',
+		'import { Stack } from "../../src/components/Stack.tsx";\nimport { Text } from "../../src/components/Text.tsx";',
+	)
+	.replace(
+		[
+			'\t\t\t\t\t<Button label="Pay" variant="primary" />',
+			'\t\t\t\t\t<Button label="Cancel" variant="secondary" />',
+			"\t\t\t\t</Stack>",
+			"\t\t\t</Card>",
+			'\t\t\t<Button label="Help" variant="secondary" />',
+		].join("\n"),
+		[
+			'\t\t\t\t\t<Button label="Pay" variant="danger" />',
+			"\t\t\t\t\t<Text>Text</Text>",
+			'\t\t\t\t\t<Button label="Cancel" variant="secondary" />',
+			'\t\t\t\t\t<Button label="Help" variant="secondary" />',
+			"\t\t\t\t</Stack>",
+			"\t\t\t</Card>",
+		].join("\n"),
+	);
+
+const sleep = (milliseconds: number) =>
+	new Promise((resolve) => setTimeout(resolve, milliseconds));
+
+const log = (step: string, value?: unknown) =>
+	console.log(
+		value === undefined ? `- ${step}` : `- ${step}: ${JSON.stringify(value)}`,
+	);
+
+async function startStorybook(): Promise<ChildProcess> {
+	const server = spawn(
+		"pnpm",
+		[
+			"exec",
+			"storybook",
+			"dev",
+			"--ci",
+			"--port",
+			String(port),
+			"--exact-port",
+		],
+		{ cwd: projectRoot, detached: true, stdio: "ignore" },
+	);
+	for (let attempt = 0; attempt < 120; attempt++) {
+		const ready = await fetch(`${baseUrl}/index.json`).then(
+			(response) => response.ok,
+			() => false,
+		);
+		if (ready) return server;
+		await sleep(1000);
+	}
+	stopStorybook(server);
+	throw new Error("storybook dev did not start");
+}
+
+function stopStorybook(server: ChildProcess) {
+	if (server.pid !== undefined) process.kill(-server.pid, "SIGTERM");
+}
+
+type Box = { x: number; y: number; width: number; height: number };
+
+const center = (box: Box) => ({
+	x: box.x + box.width / 2,
+	y: box.y + box.height / 2,
+});
+
+/** Page coordinates of the elements matching a selector in the preview. */
+async function boxesIn(page: Page, frame: Frame, selector: string) {
+	const frameBox = await (
+		await page.$("#storybook-preview-iframe")
+	)?.boundingBox();
+	assert.ok(frameBox, "the preview iframe has no box");
+	const boxes = await frame.$$eval(selector, (elements) =>
+		elements.map((element) => {
+			const rect = element.getBoundingClientRect();
+			return { x: rect.x, y: rect.y, width: rect.width, height: rect.height };
+		}),
+	);
+	return boxes.map((box) => ({
+		...box,
+		x: box.x + frameBox.x,
+		y: box.y + frameBox.y,
+	}));
+}
+
+async function boxOfButton(page: Page, frame: Frame, label: string) {
+	const labels = await frame.$$eval("button.button", (buttons) =>
+		buttons.map((button) => button.textContent),
+	);
+	const index = labels.indexOf(label);
+	assert.ok(
+		index >= 0,
+		`no button ${label} on the canvas (${labels.join(", ")})`,
+	);
+	const box = (await boxesIn(page, frame, "button.button"))[index];
+	assert.ok(box);
+	return box;
+}
+
+/** What the canvas shows: buttons in order with their variant, texts, and each stack's direction. */
+const layoutOf = (frame: Frame) =>
+	frame.evaluate(() => ({
+		rows: [...document.querySelectorAll("div.stack")].map((stack) => ({
+			direction: getComputedStyle(stack).flexDirection,
+			items: [...stack.children].map(
+				(child) =>
+					`${child.tagName.toLowerCase()}${
+						child.classList.contains("button")
+							? `:${child.textContent}:${[...child.classList].find((name) => name.startsWith("button-"))}`
+							: `:${child.textContent}`
+					}`,
+			),
+		})),
+		theme: document.querySelector("[data-theme]")?.getAttribute("data-theme"),
+		metaDecorator: document.querySelector("[data-meta-decorator]") !== null,
+	}));
+
+async function drag(
+	page: Page,
+	from: { x: number; y: number },
+	to: { x: number; y: number },
+	screenshot?: string,
+) {
+	await page.mouse.move(from.x, from.y);
+	await page.mouse.down();
+	const steps = 20;
+	for (let step = 1; step <= steps; step++) {
+		await page.mouse.move(
+			from.x + ((to.x - from.x) * step) / steps,
+			from.y + ((to.y - from.y) * step) / steps,
+		);
+		await sleep(20);
+	}
+	await sleep(200);
+	if (screenshot)
+		await page.screenshot({ path: join(outputDirectory, screenshot) });
+	await page.mouse.up();
+	await sleep(400);
+}
+
+const panelText = (page: Page, testId: string) =>
+	page.$eval(`[data-testid=${testId}]`, (element) => element.textContent ?? "");
+
+async function waitForPanelText(page: Page, testId: string, expected: string) {
+	await page.waitForFunction(
+		(id, text) =>
+			document.querySelector(`[data-testid=${id}]`)?.textContent === text,
+		{ timeout: 30_000 },
+		testId,
+		expected,
+	);
+}
+
+type Layout = Awaited<ReturnType<typeof layoutOf>>;
+
+/** Wait until the canvas shows `expected`: canvas updates travel over the channel. */
+async function expectLayout(frame: Frame, expected: Layout, step: string) {
+	let actual = await layoutOf(frame);
+	for (
+		let attempt = 0;
+		attempt < 50 && !isDeepStrictEqual(actual, expected);
+		attempt++
+	) {
+		await sleep(100);
+		actual = await layoutOf(frame);
+	}
+	assert.deepEqual(actual, expected, step);
+	log(step, actual.rows);
+}
+
+const rows = (outer: readonly string[], inner: readonly string[]): Layout => ({
+	rows: [
+		{ direction: "column", items: [...outer] },
+		{ direction: "row", items: [...inner] },
+	],
+	theme: "dark",
+	metaDecorator: true,
+});
+
+const pay = (variant: string, label = "Pay") =>
+	`button:${label}:button-${variant}`;
+const cancel = "button:Cancel:button-secondary";
+const help = "button:Help:button-secondary";
+const text = "p:Text";
+
+async function run(page: Page) {
+	await page.goto(`${baseUrl}/?path=/story/${storyId}&globals=theme:dark`, {
+		waitUntil: "domcontentloaded",
+	});
+	const frameHandle = await page.waitForSelector("#storybook-preview-iframe", {
+		timeout: 120_000,
+	});
+	const frame = await frameHandle?.contentFrame();
+	assert.ok(frame, "no preview frame");
+	await frame.waitForSelector("section.card", { timeout: 120_000 });
+	const normal = rows(
+		["section:CheckoutPayCancel", help],
+		[pay("primary"), cancel],
+	);
+	await expectLayout(frame, normal, "normal render");
+	await page.screenshot({ path: join(outputDirectory, "0-normal.png") });
+
+	await page.waitForSelector("[data-testid=mock-edit-toggle]", {
+		timeout: 60_000,
+	});
+	await page.click("[data-testid=mock-edit-toggle]");
+	await frame.waitForSelector("[data-mock-editor-overlay]", {
+		timeout: 30_000,
+	});
+	await waitForPanelText(page, "mock-status", "Saved");
+	await expectLayout(
+		frame,
+		normal,
+		"edit mode renders the same, decorators and theme included",
+	);
+	await page.screenshot({ path: join(outputDirectory, "1-edit-mode.png") });
+
+	const palette = await (await page.$("[data-palette=Text]"))?.boundingBox();
+	assert.ok(palette, "no Text in the palette");
+	const payBox = await boxOfButton(page, frame, "Pay");
+	const cancelBox = await boxOfButton(page, frame, "Cancel");
+	await drag(
+		page,
+		center(palette),
+		{ x: (payBox.x + payBox.width + cancelBox.x) / 2, y: center(cancelBox).y },
+		"2-palette-drag.png",
+	);
+	await expectLayout(
+		frame,
+		rows(
+			["section:CheckoutPayTextCancel", help],
+			[pay("primary"), text, cancel],
+		),
+		"palette drop into the horizontal Stack",
+	);
+	const [textBox] = await boxesIn(page, frame, "p.text");
+	assert.ok(
+		textBox &&
+			textBox.x > payBox.x &&
+			Math.abs(center(textBox).y - center(payBox).y) < payBox.height,
+		"the inserted text is not on the row",
+	);
+
+	await page.mouse.click(center(payBox).x, center(payBox).y);
+	await waitForPanelText(page, "mock-selection", "<Button> Pay");
+	await page.select("select[data-prop=variant]", "danger");
+	await page.click("input[data-prop=label]");
+	await page.keyboard.press("End");
+	await page.keyboard.type(" now");
+	await page.click("[data-testid=mock-status]");
+	await expectLayout(
+		frame,
+		rows(
+			["section:CheckoutPay nowTextCancel", help],
+			[pay("danger", "Pay now"), text, cancel],
+		),
+		"variant from the panel and a label typed key by key",
+	);
+	await page.screenshot({ path: join(outputDirectory, "3-props-edited.png") });
+	await page.click("[data-testid=mock-undo]");
+	const afterProps = rows(
+		["section:CheckoutPayTextCancel", help],
+		[pay("danger"), text, cancel],
+	);
+	await expectLayout(
+		frame,
+		afterProps,
+		"one undo reverts the whole typed label",
+	);
+
+	const helpBox = await boxOfButton(page, frame, "Help");
+	const cancelInRow = await boxOfButton(page, frame, "Cancel");
+	await drag(
+		page,
+		center(helpBox),
+		{ x: cancelInRow.x + cancelInRow.width + 24, y: center(cancelInRow).y },
+		"4-moving.png",
+	);
+	const moved = rows(
+		["section:CheckoutPayTextCancelHelp"],
+		[pay("danger"), text, cancel, help],
+	);
+	await expectLayout(frame, moved, "move Help into the row on the canvas");
+	await page.click("[data-testid=mock-undo]");
+	await expectLayout(frame, afterProps, "undo the move");
+	await page.click("[data-testid=mock-redo]");
+	await expectLayout(frame, moved, "redo the move");
+
+	const cancelBeforeSave = await boxOfButton(page, frame, "Cancel");
+	await page.mouse.click(
+		center(cancelBeforeSave).x,
+		center(cancelBeforeSave).y,
+	);
+	await waitForPanelText(page, "mock-selection", "<Button> Cancel");
+	assert.equal(await panelText(page, "mock-status"), "Unsaved changes");
+	await page.click("[data-testid=mock-save]");
+	await waitForPanelText(page, "mock-status", "Saved");
+	await sleep(2000);
+	const saved = await readFile(mockPath, "utf8");
+	await writeFile(join(outputDirectory, "saved.stories.tsx"), saved);
+	const changes = diff(original.split("\n"), saved.split("\n")).flatMap(
+		([kind, line]) =>
+			kind === 1 ? [`-${line}`] : kind === -1 ? [`+${line}`] : [],
+	);
+	await writeFile(
+		join(outputDirectory, "saved.diff"),
+		`${changes.join("\n")}\n`,
+	);
+	log("saved diff", changes);
+	assert.equal(saved, expectedSaved, "the saved CSF is not the expected one");
+
+	await expectLayout(
+		frame,
+		moved,
+		"the canvas after the save and the preview reload",
+	);
+	assert.equal(await panelText(page, "mock-selection"), "<Button> Cancel");
+	const selectionBox = (
+		await boxesIn(page, frame, "[data-mock-editor-selection]")
+	)[0];
+	const cancelAfterSave = await boxOfButton(page, frame, "Cancel");
+	assert.ok(
+		selectionBox &&
+			Math.abs(selectionBox.x - cancelAfterSave.x) < 3 &&
+			Math.abs(selectionBox.width - cancelAfterSave.width) < 3,
+		"the selection box does not frame Cancel after the save",
+	);
+	log("selection survives the save", await panelText(page, "mock-selection"));
+	await page.screenshot({ path: join(outputDirectory, "5-after-save.png") });
+	await page.click("[data-testid=mock-undo]");
+	await expectLayout(frame, afterProps, "undo across the save");
+	await page.click("[data-testid=mock-redo]");
+	await expectLayout(frame, moved, "redo across the save");
+	await waitForPanelText(page, "mock-status", "Saved");
+
+	await page.click("[data-testid=mock-edit-toggle]");
+	await frame.waitForFunction(
+		() => document.querySelector("[data-mock-editor-overlay]") === null,
+		{ timeout: 30_000 },
+	);
+	await expectLayout(
+		frame,
+		moved,
+		"the story renders the saved file after done",
+	);
+	await page.screenshot({ path: join(outputDirectory, "6-done.png") });
+}
+
+async function main() {
+	assert.ok(
+		existsSync(chromePath),
+		`Chrome not found at ${chromePath}; set CHROME_PATH`,
+	);
+	await mkdir(outputDirectory, { recursive: true });
+	await mkdir(mockDirectory, { recursive: true });
+	await writeFile(mockPath, original);
+	const server = await startStorybook();
+	const browser = await puppeteer.launch({
+		executablePath: chromePath,
+		headless: true,
+		defaultViewport: { width: 1400, height: 900 },
+	});
+	const errors: string[] = [];
+	try {
+		const page = await browser.newPage();
+		page.on("pageerror", (error) => errors.push(String(error)));
+		await run(page);
+		assert.deepEqual(errors, [], "the page threw");
+		console.log(`e2e passed; screenshots in ${outputDirectory}`);
+	} finally {
+		await browser.close();
+		stopStorybook(server);
+		await rm(mockDirectory, { recursive: true, force: true });
+	}
+}
+
+await main();

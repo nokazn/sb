@@ -9,7 +9,8 @@
 		"typecheck": "tsc --noEmit",
 		"lint": "biome check .",
 		"format": "biome check --write .",
-		"test": "vitest run"
+		"test": "vitest run",
+		"verify:e2e": "node scripts/verify-e2e.ts"
 	},
 	"devDependencies": {
 		"@biomejs/biome": "^2.6.9",
