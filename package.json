@@ -1,0 +1,28 @@
+{
+	"name": "sb",
+	"private": true,
+	"version": "0.0.0",
+	"type": "module",
+	"packageManager": "pnpm@12.18.0",
+	"scripts": {
+		"storybook": "storybook dev -p 6006",
+		"typecheck": "tsc --noEmit",
+		"lint": "biome check .",
+		"format": "biome check --write .",
+		"test": "vitest run"
+	},
+	"devDependencies": {
+		"@biomejs/biome": "^2.6.9",
+		"@storybook/react-vite": "11.0.0-rc.1",
+		"@types/node": "^26.6.11",
+		"@types/react": "^19.3.3",
+		"@types/react-dom": "^19.3.0",
+		"puppeteer-core": "^25.19.0",
+		"react": "^19.3.1",
+		"react-dom": "^19.3.1",
+		"storybook": "11.0.0-rc.1",
+		"typescript": "~5.9.3",
+		"vite": "^8.4.0",
+		"vitest": "^5.1.2"
+	}
+}
