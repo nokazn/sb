@@ -104,6 +104,7 @@ export function writeMock(
 		return { story, current: read.story, jsx: read.jsx };
 	});
 
+	const usedBefore = usedComponentImports(csf, file.path, options);
 	const code = csf.editor.code;
 	const printer = createPrinter(code, reader.origins, csf.editor.indent);
 	for (const { story, jsx } of targets) {
@@ -124,6 +125,13 @@ export function writeMock(
 			throw new Error(`${story.exportName}: cannot write the board position`);
 	}
 
+	csf.editor.commit();
+	const usedAfter = usedComponentImports(csf, file.path, options);
+	for (const [local, specifier] of usedBefore) {
+		if (usedAfter.has(local)) continue;
+		const result = csf.removeImport([local], specifier);
+		if (!result.ok) throw new Error(result.diagnostic.message);
+	}
 	addImports(csf, file, options);
 	return { kind: "written", source: printCsf(csf).code };
 }
@@ -618,6 +626,27 @@ function createPrinter(
 	};
 
 	return { place };
+}
+
+/**
+ * The named imports of component modules that some code in the file uses, as their specifier by
+ * local name. Imports no code used before an edit are not the editor's to remove.
+ */
+function usedComponentImports(
+	csf: CsfFile,
+	path: ProjectPath,
+	options: CsfOptions,
+): ReadonlyMap<string, string> {
+	const declared = csf.editor.scopes.program.bindings;
+	return new Map(
+		[...collectImportBindings(csf.program)].flatMap(([local, binding]) =>
+			binding.importName === local &&
+			options.componentModule(resolveImportPath(path, binding.importId)) &&
+			(declared.get(local)?.references.length ?? 0) > 0
+				? [[local, binding.importId] as const]
+				: [],
+		),
+	);
 }
 
 function addImports(csf: CsfFile, file: MockFile, options: CsfOptions) {

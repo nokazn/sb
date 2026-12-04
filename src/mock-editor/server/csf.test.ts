@@ -239,6 +239,42 @@ describe("readMock and writeMock", () => {
 		},
 	);
 
+	it("removes the import of a component that no code uses any more, and only that one", () => {
+		const { source } = save(
+			login,
+			loginPath,
+			editRoot((root) => {
+				const card = findElement(root, named("Card"));
+				return removeNode(
+					removeNode(root, findElement(card, labelled("Continue")).id),
+					findElement(card, labelled("Forgot password")).id,
+				);
+			}),
+		);
+		expect(changedLines(login, source)).toEqual({
+			removed: [
+				'import { Button } from "../src/components/Button.tsx";',
+				'\t\t\t<Card title="Sign in">',
+				'\t\t\t\t<Button label="Continue" variant="primary" />',
+				'\t\t\t\t<Button label="Forgot password" variant="secondary" />',
+				"\t\t\t</Card>",
+			],
+			added: ['\t\t\t<Card title="Sign in" />'],
+		});
+	});
+
+	it("keeps the import of a component that read-only code still uses", () => {
+		const { source } = save(
+			dashboard,
+			dashboardPath,
+			editRoot((root) => removeNode(root, findElement(root, named("Text")).id)),
+		);
+		expect(changedLines(dashboard, source)).toEqual({
+			removed: ['\t\t\t\t\t<Text size="lg">Visitors</Text>'],
+			added: [],
+		});
+	});
+
 	it("moves a node to another parent while editing its props", () => {
 		const { source, edited, reread } = save(
 			login,
