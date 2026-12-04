@@ -53,7 +53,7 @@ The palette lists the components that Storybook's docgen found in those modules.
 
 - **Server** (`src/mock-editor/server/`): `readMock` turns a CSF file into an editing tree, and `writeMock` splices only the changed parts back in. A save without edits leaves the file byte for byte the same, and a changed prop changes one line. Each save carries the hash of the file it was read from. When the file changed on disk since then, the save returns a conflict and writes nothing.
 - **Manager** (`src/mock-editor/manager/`): one reducer in `session.ts` holds the loaded file, the current tree, the undo and redo stacks, the selection, and the save status.
-- **Preview** (`src/mock-editor/preview/`): a decorator renders the tree with the real components in place of the story's own render. Story, meta, and project decorators still apply. An overlay finds each node's DOM through React's fiber tree, so the editor adds no wrapper elements.
+- **Preview** (`src/mock-editor/preview/`): a decorator renders the tree with the real components in place of the story's own render. It loads a module from the `components` globs only when the tree places one of its components, so other modules there, such as an app's entry module, never run on the canvas. Story, meta, and project decorators still apply. An overlay finds each node's DOM through React's fiber tree, so the editor adds no wrapper elements.
 
 ## Limits
 

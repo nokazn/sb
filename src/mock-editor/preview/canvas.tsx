@@ -22,6 +22,7 @@ import {
 	paletteDragType,
 } from "../canvas-protocol.ts";
 import type { Node as MockNode, NodeId } from "../model.ts";
+import { componentsOf } from "../tree.ts";
 import { type DomMap, domNodesByKey } from "./fiber.ts";
 import { boundsOf, type DropTarget, dropTargetAt, nodeAt } from "./geometry.ts";
 
@@ -40,6 +41,21 @@ const isComponent = (
 	typeof value === "function" ||
 	(typeof value === "object" && value !== null && "$$typeof" in value);
 
+type Module = Readonly<Record<string, unknown>>;
+
+const moduleKey = (importPath: string) => `/${importPath.replace(/^\.\//, "")}`;
+
+const loadedModules = new Map<string, Module>();
+
+const loadPlacedModules = (root: MockNode) =>
+	Promise.all(
+		[...componentsOf(root)].map(async ({ importPath }) => {
+			const load = modules[moduleKey(importPath)];
+			if (load && !loadedModules.has(importPath))
+				loadedModules.set(importPath, await load());
+		}),
+	);
+
 function renderNode(node: MockNode): ReactNode {
 	const key = `${nodeKeyPrefix}${node.id}`;
 	switch (node.kind) {
@@ -52,8 +68,7 @@ function renderNode(node: MockNode): ReactNode {
 				</code>
 			);
 		case "element": {
-			const component =
-				modules[`/${node.importPath.replace(/^\.\//, "")}`]?.[node.component];
+			const component = loadedModules.get(node.importPath)?.[node.component];
 			if (!isComponent(component))
 				return (
 					<code key={key} style={chipStyle}>
@@ -282,9 +297,14 @@ export function MockCanvas({ storyId }: { storyId: string }) {
 	const [state, setState] = useState<CanvasState | null>(null);
 	useEffect(() => {
 		const channel = addons.getChannel();
+		let latest: CanvasState | undefined;
 		const onState = (json: string) => {
 			const next = JSON.parse(json) as CanvasState;
-			if (next.storyId === storyId) setState(next);
+			if (next.storyId !== storyId) return;
+			latest = next;
+			void loadPlacedModules(next.root).then(() => {
+				if (latest === next) setState(next);
+			});
 		};
 		channel.on(canvasStateEvent, onState);
 		channel.emit(canvasReadyEvent, storyId);

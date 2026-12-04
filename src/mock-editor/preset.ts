@@ -60,7 +60,10 @@ export const previewAnnotations = (entries: string[] = []) => [
 
 const componentsModuleId = "virtual:mock-editor/components";
 
-/** The canvas imports the component modules through this module, from the same globs as the catalog. */
+/**
+ * The canvas loads component modules through this module, from the same globs as the catalog. The
+ * glob is lazy: an eager one would run every matching module, an app's entry module included.
+ */
 function componentsPlugin(globs: readonly string[]): Plugin {
 	const resolvedId = `\0${componentsModuleId}`;
 	return {
@@ -70,7 +73,7 @@ function componentsPlugin(globs: readonly string[]): Plugin {
 			id === resolvedId
 				? `export const modules = import.meta.glob(${JSON.stringify(
 						globs.map((glob) => (glob.startsWith("!") ? glob : `/${glob}`)),
-					)}, { eager: true });`
+					)});`
 				: undefined,
 	};
 }

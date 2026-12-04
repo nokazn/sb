@@ -15,6 +15,11 @@ const projectRoot = join(import.meta.dirname, "..");
 const outputDirectory = join(projectRoot, "e2e-output");
 const mockDirectory = join(projectRoot, "mocks/__e2e__");
 const mockPath = join(mockDirectory, "Checkout.stories.tsx");
+/** A module inside the components globs that no story uses, like an app's entry module. */
+const entryDirectory = join(projectRoot, "src/components/__e2e__");
+const entryPath = join(entryDirectory, "main.tsx");
+const entrySource = `(window as { entryRan?: boolean }).entryRan = true;
+`;
 const port = Number(process.env.E2E_PORT ?? 6206);
 const baseUrl = `http://localhost:${port}`;
 const storyId = "mocks-e2e-checkout--default";
@@ -282,6 +287,13 @@ async function run(page: Page) {
 		"edit mode renders the same, decorators and theme included",
 	);
 	await page.screenshot({ path: join(outputDirectory, "1-edit-mode.png") });
+	assert.equal(
+		await frame.evaluate(
+			() => (window as { entryRan?: boolean }).entryRan ?? false,
+		),
+		false,
+		"the canvas ran a module that is not a placed component",
+	);
 
 	const palette = await (await page.$("[data-palette=Text]"))?.boundingBox();
 	assert.ok(palette, "no Text in the palette");
@@ -462,6 +474,8 @@ async function main() {
 	);
 	await mkdir(outputDirectory, { recursive: true });
 	await mkdir(mockDirectory, { recursive: true });
+	await mkdir(entryDirectory, { recursive: true });
+	await writeFile(entryPath, entrySource);
 	await writeFile(mockPath, original);
 	const server = await startStorybook();
 	const browser = await puppeteer.launch({
@@ -480,6 +494,7 @@ async function main() {
 		await browser.close();
 		stopStorybook(server);
 		await rm(mockDirectory, { recursive: true, force: true });
+		await rm(entryDirectory, { recursive: true, force: true });
 	}
 }
 

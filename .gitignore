@@ -3,3 +3,4 @@ storybook-static/
 *.log
 e2e-output/
 mocks/__e2e__/
+src/components/__e2e__/
