@@ -295,10 +295,10 @@ const withProp = (
 	name: string,
 	value: Literal | undefined,
 ): ElementNode["props"] => {
-	const { [name]: _replaced, ...rest } = props;
-	return value === undefined
-		? rest
-		: { ...rest, [name]: { kind: "literal", value } };
+	if (value !== undefined)
+		return { ...props, [name]: { kind: "literal", value } };
+	const { [name]: _removed, ...rest } = props;
+	return rest;
 };
 
 function withText(element: ElementNode, value: string): ElementNode {

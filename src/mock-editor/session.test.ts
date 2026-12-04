@@ -149,6 +149,23 @@ describe("editorReducer", () => {
 		expect(editorReducer(branched, { type: "redo" })).toBe(branched);
 	});
 
+	it("keeps the order of the props when one of them changes", () => {
+		const session = run(
+			{
+				type: "setProp",
+				id: offsetNodeId(200),
+				name: "variant",
+				value: "danger",
+				typing: false,
+			},
+			setLabel(200, "Next"),
+		);
+		const continueButton = findNode(session.root, offsetNodeId(200));
+		expect(
+			continueButton?.kind === "element" && Object.keys(continueButton.props),
+		).toEqual(["label", "variant"]);
+	});
+
 	it("puts the keystrokes of one text field into one undo step", () => {
 		const typed = run(
 			setLabel(200, "N", true),
