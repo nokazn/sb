@@ -4,7 +4,7 @@ import type { MockEditorOptions } from "../src/mock-editor/preset.ts";
 
 const mockEditor: MockEditorOptions = {
 	writableDirectories: ["mocks"],
-	components: "src/components/**/*.tsx",
+	components: ["src/components/**/*.tsx", "!**/*.test.tsx"],
 };
 
 const config: StorybookConfig = {

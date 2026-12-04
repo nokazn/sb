@@ -62,8 +62,8 @@ export type ResponseMessage =
 	| { readonly id: string; readonly ok: false; readonly error: string };
 
 export type Channel = {
-	on(event: string, listener: (payload: never) => void): void;
-	off(event: string, listener: (payload: never) => void): void;
+	on<Payload>(event: string, listener: (payload: Payload) => void): void;
+	off<Payload>(event: string, listener: (payload: Payload) => void): void;
 	emit(event: string, payload: unknown): void;
 };
 

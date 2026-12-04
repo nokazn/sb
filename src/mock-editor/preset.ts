@@ -1,5 +1,7 @@
 import { matchesGlob } from "node:path";
+import { fileURLToPath } from "node:url";
 import { getService } from "storybook/internal/core-server";
+import type { InlineConfig, Plugin } from "vite";
 import type { Channel } from "./protocol.ts";
 import { formatWithBiome } from "./server/format.ts";
 import { createHandlers, serveChannel } from "./server/handler.ts";
@@ -7,8 +9,11 @@ import { createHandlers, serveChannel } from "./server/handler.ts";
 export type MockEditorOptions = {
 	/** Directories, relative to the project root, whose stories the editor may write. */
 	readonly writableDirectories: readonly string[];
-	/** Glob, relative to the project root, of the modules whose components the editor can place. */
-	readonly components: string;
+	/**
+	 * Globs, relative to the project root, of the modules whose components the editor can place. A
+	 * glob that starts with `!` excludes modules, such as tests. Story files are always excluded.
+	 */
+	readonly components: readonly string[];
 };
 
 type Settings = MockEditorOptions & {
@@ -19,16 +24,67 @@ function settingsOf(options: Partial<MockEditorOptions>): Settings {
 	const writableDirectories = (options.writableDirectories ?? ["mocks"]).map(
 		(directory) => directory.replace(/^\.\//, "").replace(/\/+$/, ""),
 	);
-	const components = options.components ?? "src/**/*.tsx";
+	const components = [
+		...(options.components ?? ["src/**/*.tsx", "!**/*.test.tsx"]),
+		"!**/*.stories.*",
+	];
+	const included = components.filter((glob) => !glob.startsWith("!"));
+	const excluded = components
+		.filter((glob) => glob.startsWith("!"))
+		.map((glob) => glob.slice(1));
 	return {
 		writableDirectories,
 		components,
-		isComponentModule: (importPath) =>
-			importPath.startsWith("./") &&
-			!/\.stories\.[jt]sx?$/.test(importPath) &&
-			matchesGlob(importPath.slice(2), components),
+		isComponentModule: (importPath) => {
+			if (!importPath.startsWith("./")) return false;
+			const path = importPath.slice(2);
+			return (
+				included.some((glob) => matchesGlob(path, glob)) &&
+				!excluded.some((glob) => matchesGlob(path, glob))
+			);
+		},
 	};
 }
+
+const entry = (path: string) => fileURLToPath(new URL(path, import.meta.url));
+
+export const managerEntries = (entries: string[] = []) => [
+	...entries,
+	entry("./manager/register.tsx"),
+];
+
+export const previewAnnotations = (entries: string[] = []) => [
+	...entries,
+	entry("./preview/annotations.tsx"),
+];
+
+const componentsModuleId = "virtual:mock-editor/components";
+
+/** The canvas imports the component modules through this module, from the same globs as the catalog. */
+function componentsPlugin(globs: readonly string[]): Plugin {
+	const resolvedId = `\0${componentsModuleId}`;
+	return {
+		name: "mock-editor-components",
+		resolveId: (id) => (id === componentsModuleId ? resolvedId : undefined),
+		load: (id) =>
+			id === resolvedId
+				? `export const modules = import.meta.glob(${JSON.stringify(
+						globs.map((glob) => (glob.startsWith("!") ? glob : `/${glob}`)),
+					)}, { eager: true });`
+				: undefined,
+	};
+}
+
+export const viteFinal = (
+	config: InlineConfig,
+	options: Partial<MockEditorOptions>,
+): InlineConfig => ({
+	...config,
+	plugins: [
+		...(config.plugins ?? []),
+		componentsPlugin(settingsOf(options).components),
+	],
+});
 
 export const experimental_serverChannel = async (
 	channel: Channel,

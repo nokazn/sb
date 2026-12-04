@@ -43,17 +43,22 @@ export const Primary: StoryObj<typeof meta> = {
 `;
 
 function createChannel(): Channel {
-	const listeners = new Map<string, Set<(payload: never) => void>>();
+	const listeners = new Map<string, Set<(payload: unknown) => void>>();
 	return {
 		on: (event, listener) => {
-			listeners.set(event, (listeners.get(event) ?? new Set()).add(listener));
+			listeners.set(
+				event,
+				(listeners.get(event) ?? new Set()).add(
+					listener as (payload: unknown) => void,
+				),
+			);
 		},
 		off: (event, listener) => {
-			listeners.get(event)?.delete(listener);
+			listeners.get(event)?.delete(listener as (payload: unknown) => void);
 		},
 		emit: (event, payload) => {
 			for (const listener of [...(listeners.get(event) ?? [])])
-				listener(payload as never);
+				listener(payload);
 		},
 	};
 }
