@@ -27,9 +27,15 @@ import {
 import { componentsOf } from "../tree.ts";
 
 export type CsfOptions = {
-	/** Whether the module at a {@link ProjectPath} holds components the editor can place. */
-	readonly isComponentModule: (importPath: string) => boolean;
+	/**
+	 * Resolve an import, as a {@link ProjectPath} with or without its file extension, to the module
+	 * it names with its extension. Undefined when that module holds no components the editor can place.
+	 */
+	readonly componentModule: (importPath: string) => string | undefined;
 };
+
+/** The file extension of a JavaScript or TypeScript module, written or left out in an import. */
+export const moduleExtension = /\.[cm]?[jt]sx?$/;
 
 export type ReadResult = {
 	readonly file: MockFile;
@@ -54,10 +60,12 @@ export function resolveImportPath(
 export function importSpecifier(
 	fromFile: ProjectPath,
 	importPath: string,
+	keepsExtension: boolean,
 ): string {
 	if (!importPath.startsWith("./")) return importPath;
 	const relative = posix.relative(posix.dirname(fromFile), importPath);
-	return relative.startsWith(".") ? relative : `./${relative}`;
+	const specifier = relative.startsWith(".") ? relative : `./${relative}`;
+	return keepsExtension ? specifier : specifier.replace(moduleExtension, "");
 }
 
 export function readMock(
@@ -131,9 +139,11 @@ export function readArgsStory(
 	const component = csf.componentImport;
 	if (!component || component.imported !== component.local)
 		throw new Error(`${path}: the meta has no named component import`);
-	const importPath = resolveImportPath(path, component.source);
-	if (!options.isComponentModule(importPath))
-		throw new Error(`${importPath} is not a component module`);
+	const importPath = options.componentModule(
+		resolveImportPath(path, component.source),
+	);
+	if (!importPath)
+		throw new Error(`${component.source} is not a component module`);
 	const lookup = csf.storyObject(exportName);
 	if (!lookup?.ok) throw new Error(`${path}: no readable story ${exportName}`);
 	const meta = csf
@@ -279,8 +289,10 @@ function createReader(
 	const sourceOf = (span: Span) => code.slice(span.start, span.end);
 	const components = new Map<string, string>();
 	for (const [local, binding] of collectImportBindings(csf.program)) {
-		const importPath = resolveImportPath(path, binding.importId);
-		if (binding.importName === local && options.isComponentModule(importPath))
+		const importPath = options.componentModule(
+			resolveImportPath(path, binding.importId),
+		);
+		if (binding.importName === local && importPath)
 			components.set(local, importPath);
 	}
 	const origins = new Map<NodeId, Origin>();
@@ -615,21 +627,29 @@ function addImports(csf: CsfFile, file: MockFile, options: CsfOptions) {
 	for (const story of file.stories)
 		for (const { component, importPath } of componentsOf(story.root))
 			needed.set(component, importPath);
+	const keepsExtension = csf.program.body.some(
+		(statement) =>
+			statement.type === "ImportDeclaration" &&
+			String(statement.source.value).startsWith(".") &&
+			moduleExtension.test(String(statement.source.value)),
+	);
 	for (const [component, importPath] of needed) {
 		const binding = bindings.get(component);
 		if (
 			binding &&
 			binding.importName === component &&
-			resolveImportPath(file.path, binding.importId) === importPath
+			options.componentModule(
+				resolveImportPath(file.path, binding.importId),
+			) === importPath
 		)
 			continue;
 		if (declared.has(component))
 			throw new Error(`${component} is already declared in ${file.path}`);
-		if (!options.isComponentModule(importPath))
+		if (options.componentModule(importPath) !== importPath)
 			throw new Error(`${importPath} is not a component module`);
 		const result = csf.setImport(
 			[component],
-			importSpecifier(file.path, importPath),
+			importSpecifier(file.path, importPath, keepsExtension),
 		);
 		if (!result.ok) throw new Error(result.diagnostic.message);
 	}

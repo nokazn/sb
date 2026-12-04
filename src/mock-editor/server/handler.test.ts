@@ -171,6 +171,49 @@ describe("the mock editor channel", () => {
 		expect(result).toEqual({ kind: "saved", file: reread.file });
 	});
 
+	it("reads imports without an extension and adds new ones without one", async () => {
+		for (const component of ["Button", "Card", "Stack"])
+			await writeFile(
+				join(projectRoot, `src/components/${component}.tsx`),
+				`export const ${component} = () => null;\n`,
+			);
+		await writeFile(
+			join(projectRoot, "mocks/Login.stories.tsx"),
+			login.replaceAll('.tsx";', '";'),
+		);
+		const { file } = await call(channel, "readMock", {
+			path: "./mocks/Login.stories.tsx",
+		});
+		const [story] = file.stories;
+		if (!story) throw new Error("Login has no story");
+		expect(story.root).toMatchObject({
+			component: "Stack",
+			importPath: "./src/components/Stack.tsx",
+		});
+		const result = await call(channel, "writeMock", {
+			file: {
+				...file,
+				stories: [
+					{
+						...story,
+						root: insertNode(story.root, story.root.id, 1, {
+							kind: "element",
+							id: "new:card" as never,
+							component: "Card",
+							importPath: "./src/components/Card.tsx",
+							props: {},
+							children: [],
+						}),
+					},
+				],
+			},
+		});
+		expect(result.kind).toBe("saved");
+		expect(await readDisk("mocks/Login.stories.tsx")).toContain(
+			'import { Card } from "../src/components/Card";',
+		);
+	});
+
 	it.each([
 		"./src/components/Button.stories.tsx",
 		"./mocks/../src/components/Button.stories.tsx",

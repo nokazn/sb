@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { readFile, realpath, writeFile } from "node:fs/promises";
 import { resolve, sep } from "node:path";
 import type { MockFile, ProjectPath } from "../model.ts";
@@ -12,19 +13,28 @@ import {
 } from "../protocol.ts";
 import { matchNodeIds } from "../tree.ts";
 import { catalogFromDocgen } from "./catalog.ts";
-import { type CsfOptions, readMock, writeMock } from "./csf.ts";
+import {
+	type CsfOptions,
+	moduleExtension,
+	readMock,
+	writeMock,
+} from "./csf.ts";
 import { parseRequest } from "./parse.ts";
 
 export type HandlerOptions = {
 	readonly projectRoot: string;
 	readonly writableDirectories: readonly string[];
-	readonly isComponentModule: CsfOptions["isComponentModule"];
+	/** Whether the module at a {@link ProjectPath}, with its extension, holds placeable components. */
+	readonly isComponentModule: (importPath: string) => boolean;
 	/** The payloads of Storybook's `core/docgen` service. */
 	readonly loadDocgen: () => Promise<unknown>;
 	readonly format: (source: string, path: ProjectPath) => Promise<string>;
 };
 
 export class NotWritableError extends Error {}
+
+/** The extensions an import without one may resolve to, in the order TypeScript tries them. */
+const sourceExtensions = [".ts", ".tsx", ".js", ".jsx"];
 
 export type Handlers = {
 	readonly [M in Method]: (
@@ -34,7 +44,20 @@ export type Handlers = {
 
 export function createHandlers(options: HandlerOptions): Handlers {
 	const csfOptions: CsfOptions = {
-		isComponentModule: options.isComponentModule,
+		componentModule: (importPath) =>
+			moduleExtension.test(importPath)
+				? options.isComponentModule(importPath)
+					? importPath
+					: undefined
+				: [importPath, `${importPath}/index`]
+						.flatMap((base) =>
+							sourceExtensions.map((extension) => `${base}${extension}`),
+						)
+						.find(
+							(candidate) =>
+								options.isComponentModule(candidate) &&
+								existsSync(resolve(options.projectRoot, candidate)),
+						),
 	};
 
 	const locate = async (path: ProjectPath) => {

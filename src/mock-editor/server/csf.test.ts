@@ -19,7 +19,10 @@ import { type CsfOptions, readArgsStory, readMock, writeMock } from "./csf.ts";
 import { formatWithBiome } from "./format.ts";
 
 const options: CsfOptions = {
-	isComponentModule: (importPath) => importPath.startsWith("./src/components/"),
+	componentModule: (importPath) => {
+		const path = /\.tsx$/.test(importPath) ? importPath : `${importPath}.tsx`;
+		return path.startsWith("./src/components/") ? path : undefined;
+	},
 };
 
 const projectRoot = new URL("../../..", import.meta.url).pathname;
@@ -200,27 +203,41 @@ describe("readMock and writeMock", () => {
 		});
 	});
 
-	it("adds the import of a component placed for the first time, in the file's style", async () => {
-		const welcome = element("welcome", "Text", { size: literal("sm") }, [
-			textNode("welcome-text", "Welcome back"),
-		]);
-		const { source, edited, reread } = save(
-			login,
-			loginPath,
-			editRoot((root) =>
-				insertNode(root, findElement(root, named("Card")).id, 0, welcome),
-			),
-		);
-		const formatted = await formatWithBiome(source, loginPath, projectRoot);
-		expect(changedLines(login, formatted)).toEqual({
-			removed: [],
-			added: [
-				'import { Text } from "../src/components/Text.tsx";',
-				'\t\t\t\t<Text size="sm">Welcome back</Text>',
-			],
-		});
-		expect(matchNodeIds(edited.root, reread.root)).toBeDefined();
-	});
+	it.each([
+		["with the extension", login, "../src/components/Text.tsx"],
+		[
+			"without an extension",
+			login.replaceAll('.tsx";', '";'),
+			"../src/components/Text",
+		],
+	])(
+		"adds the import of a component placed for the first time %s, like the file's relative imports",
+		async (_style, source, specifier) => {
+			const welcome = element("welcome", "Text", { size: literal("sm") }, [
+				textNode("welcome-text", "Welcome back"),
+			]);
+			const {
+				source: written,
+				edited,
+				reread,
+			} = save(
+				source,
+				loginPath,
+				editRoot((root) =>
+					insertNode(root, findElement(root, named("Card")).id, 0, welcome),
+				),
+			);
+			const formatted = await formatWithBiome(written, loginPath, projectRoot);
+			expect(changedLines(source, formatted)).toEqual({
+				removed: [],
+				added: [
+					`import { Text } from "${specifier}";`,
+					'\t\t\t\t<Text size="sm">Welcome back</Text>',
+				],
+			});
+			expect(matchNodeIds(edited.root, reread.root)).toBeDefined();
+		},
+	);
 
 	it("moves a node to another parent while editing its props", () => {
 		const { source, edited, reread } = save(
