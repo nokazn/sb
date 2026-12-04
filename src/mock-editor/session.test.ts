@@ -128,6 +128,14 @@ describe("editorReducer", () => {
 		});
 	});
 
+	it("discards the edits back to the loaded story with an empty history", () => {
+		const discarded = run(setLabel(200, "Next"), { type: "discard" });
+		expect(discarded.root).toBe(loaded.stories[0]?.root);
+		expect(discarded.undo).toEqual([]);
+		expect(discarded.redo).toEqual([]);
+		expect(isDirty(discarded)).toBe(false);
+	});
+
 	it("undoes and redoes edits, and drops the redo steps on a new edit", () => {
 		const edited = run(setLabel(200, "Next"), setLabel(300, "Help"));
 		expect(labels(edited.root)).toEqual(["Next", "Help"]);

@@ -32,7 +32,9 @@ pnpm storybook        # http://localhost:6006
    - Drag a node on the canvas to move it. Near a node's edge, the drop goes beside the node instead of into it.
    - Press <kbd>Delete</kbd> to remove the selection, <kbd>⌘Z</kbd> to undo, and <kbd>⇧⌘Z</kbd> to redo. The panel has the same buttons.
 4. Press **Save**. The editor writes the file, runs Biome on it, and keeps your selection and undo history.
-5. Press **Done** to see the saved story render normally.
+5. Press **Done** to see the saved story render normally. With unsaved changes, **Done** asks before it drops them.
+
+Switching to another story keeps unsaved changes. Open the story again and editing resumes where you left it. Reloading the page with unsaved changes asks first.
 
 To start a new mock, add a story file under `mocks/` whose `render` returns JSX built from the components in `src/components/`.
 
@@ -57,7 +59,6 @@ The palette lists the components that Storybook's docgen found in those modules.
 
 - The editor opens a story only when its `render` is an inline function that returns a component element. An args-only story or a `render` that returns a fragment shows the reason in the panel.
 - It edits elements whose tag is a named import from a component module, props with string, number, or boolean literals, and text children. Other code stays read-only and keeps its source: hook calls, expression props such as `onClick={...}`, expression children, and elements of other modules. You can move or delete read-only nodes, and the canvas shows read-only children as code chips.
-- Leaving edit mode or switching stories drops unsaved edits. **Done** asks first; switching stories does not.
 - New imports keep the file extension, as `../src/components/Text.tsx`, and saved files go through Biome only.
 - Board placement, Tailwind tokens, and generating components with an LLM are not built yet.
 - The editor relies on Storybook internals: `core/docgen`, `experimental_serverChannel`, and the decorator context's `originalStoryFn`. It also reads React's fiber tree. It was built and checked against Storybook 11.0.0-rc.1, React 19.3, and headless Chrome. Firefox and Safari are unchecked.

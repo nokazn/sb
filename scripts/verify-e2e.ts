@@ -18,6 +18,7 @@ const mockPath = join(mockDirectory, "Checkout.stories.tsx");
 const port = Number(process.env.E2E_PORT ?? 6206);
 const baseUrl = `http://localhost:${port}`;
 const storyId = "mocks-e2e-checkout--default";
+const otherStoryId = "mocks-e2e-checkout--other";
 const chromePath =
 	process.env.CHROME_PATH ??
 	"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
@@ -51,6 +52,10 @@ export const Default: StoryObj = {
 			<Button label="Help" variant="secondary" />
 		</Stack>
 	),
+};
+
+export const Other: StoryObj = {
+	render: () => <Button label="Other" variant="primary" />,
 };
 `;
 
@@ -241,6 +246,12 @@ const help = "button:Help:button-secondary";
 const text = "p:Text";
 
 async function run(page: Page) {
+	const dialogs: string[] = [];
+	let acceptsDialog = false;
+	page.on("dialog", (dialog) => {
+		dialogs.push(dialog.message());
+		void (acceptsDialog ? dialog.accept() : dialog.dismiss());
+	});
 	await page.goto(`${baseUrl}/?path=/story/${storyId}&globals=theme:dark`, {
 		waitUntil: "domcontentloaded",
 	});
@@ -296,6 +307,43 @@ async function run(page: Page) {
 			textBox.x > payBox.x &&
 			Math.abs(center(textBox).y - center(payBox).y) < payBox.height,
 		"the inserted text is not on the row",
+	);
+
+	await page.click(`[data-item-id="${otherStoryId}"]`);
+	await frame.waitForFunction(
+		() =>
+			document.querySelector("[data-mock-editor-overlay]") === null &&
+			document.querySelector("button.button")?.textContent === "Other",
+		{ timeout: 30_000 },
+	);
+	assert.deepEqual(dialogs, [], "switching stories asked a question");
+	log("another story renders normally and keeps the unsaved edits aside");
+	await page.click(`[data-item-id="${storyId}"]`);
+	await frame.waitForSelector("[data-mock-editor-overlay]", {
+		timeout: 30_000,
+	});
+	await expectLayout(
+		frame,
+		rows(
+			["section:CheckoutPayTextCancel", help],
+			[pay("primary"), text, cancel],
+		),
+		"coming back to the story resumes editing with the unsaved edits",
+	);
+	assert.equal(await panelText(page, "mock-status"), "Unsaved changes");
+	await page.click("[data-testid=mock-edit-toggle]");
+	assert.deepEqual(
+		dialogs.splice(0),
+		["Discard the unsaved changes?"],
+		"done with unsaved edits does not ask",
+	);
+	await expectLayout(
+		frame,
+		rows(
+			["section:CheckoutPayTextCancel", help],
+			[pay("primary"), text, cancel],
+		),
+		"declining to discard keeps editing",
 	);
 
 	await page.mouse.click(center(payBox).x, center(payBox).y);
@@ -390,7 +438,11 @@ async function run(page: Page) {
 	await expectLayout(frame, moved, "redo across the save");
 	await waitForPanelText(page, "mock-status", "Saved");
 
+	await page.click("[data-testid=mock-undo]");
+	await waitForPanelText(page, "mock-status", "Unsaved changes");
+	acceptsDialog = true;
 	await page.click("[data-testid=mock-edit-toggle]");
+	assert.deepEqual(dialogs.splice(0), ["Discard the unsaved changes?"]);
 	await frame.waitForFunction(
 		() => document.querySelector("[data-mock-editor-overlay]") === null,
 		{ timeout: 30_000 },
@@ -398,7 +450,7 @@ async function run(page: Page) {
 	await expectLayout(
 		frame,
 		moved,
-		"the story renders the saved file after done",
+		"done discards the unsaved undo and renders the saved file",
 	);
 	await page.screenshot({ path: join(outputDirectory, "6-done.png") });
 }

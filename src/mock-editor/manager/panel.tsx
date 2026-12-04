@@ -47,6 +47,18 @@ export function EditorPanel({ controller }: { controller: Controller }) {
 	if (editor.phase === "opening" && editor.storyId === storyId)
 		return <Message>Loading the mock…</Message>;
 	if (
+		editor.phase === "editing" &&
+		editor.session.storyId !== storyId &&
+		isDirty(editor.session)
+	)
+		return (
+			<Message>
+				The unsaved changes to {editor.session.exportName} in{" "}
+				{editor.session.file.path} are kept. Open that story again to keep
+				editing it.
+			</Message>
+		);
+	if (
 		editor.phase !== "editing" ||
 		editor.session.storyId !== storyId ||
 		catalog.kind !== "loaded"

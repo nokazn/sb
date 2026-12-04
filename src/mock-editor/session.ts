@@ -65,6 +65,8 @@ export type EditorAction =
 			readonly reason: string;
 	  }
 	| { readonly type: "close" }
+	/** Drop the edits and the history, back to the story as the file has it. */
+	| { readonly type: "discard" }
 	| { readonly type: "select"; readonly id: NodeId | null }
 	| {
 			readonly type: "insert";
@@ -180,6 +182,19 @@ function sessionReducer(session: Session, action: EditorAction): Session {
 			return { ...session, selection: action.id, typing: null };
 		case "endTyping":
 			return session.typing ? { ...session, typing: null } : session;
+		case "discard": {
+			const story = storyOf(session.file, session.exportName);
+			return story
+				? {
+						...session,
+						root: story.root,
+						undo: [],
+						redo: [],
+						selection: null,
+						typing: null,
+					}
+				: session;
+		}
 		case "saveStarted":
 			return saving ? session : { ...session, status: { kind: "saving" } };
 		case "saved":

@@ -10,7 +10,7 @@ import {
 } from "storybook/manager-api";
 import { editGlobal } from "../canvas-protocol.ts";
 import { isWritablePath } from "../protocol.ts";
-import { isDirty } from "../session.ts";
+import { type EditorState, isDirty } from "../session.ts";
 import {
 	type Controller,
 	createController,
@@ -20,10 +20,16 @@ import { EditorPanel, useControllerState } from "./panel.tsx";
 
 const addonId = "mock-editor";
 const panelId = `${addonId}/panel`;
+const discardQuestion = "Discard the unsaved changes?";
+
+const hasUnsavedEdits = (editor: EditorState) =>
+	editor.phase === "editing" && isDirty(editor.session);
 
 /**
  * The toolbar button. The edit global it toggles is what the Preview decorator reads; this
  * component keeps the Manager's session in step with that global and with the current story.
+ * Unsaved edits are dropped only by this button, after asking. Leaving the story keeps them, and
+ * coming back to it resumes editing.
  */
 function EditButton({ controller }: { controller: Controller }) {
 	const api = useStorybookApi();
@@ -53,11 +59,14 @@ function EditButton({ controller }: { controller: Controller }) {
 				? editor.session.storyId
 				: editor.storyId;
 
+	const unsaved = hasUnsavedEdits(editor);
+
 	useEffect(() => {
 		const turnOff = () => updateGlobals({ [editGlobal]: false });
 		if (!on) {
-			if (editor.phase === "opening" || editor.phase === "editing")
-				controller.close();
+			if (unsaved) {
+				if (openStoryId === storyId) updateGlobals({ [editGlobal]: true });
+			} else if (editor.phase === "editing") controller.close();
 			return;
 		}
 		if (catalog.kind !== "loaded") return;
@@ -77,6 +86,7 @@ function EditButton({ controller }: { controller: Controller }) {
 		importPath,
 		exportName,
 		editor.phase,
+		unsaved,
 		writable,
 		controller,
 		updateGlobals,
@@ -90,14 +100,14 @@ function EditButton({ controller }: { controller: Controller }) {
 			ariaLabel={false}
 			data-testid="mock-edit-toggle"
 			onClick={() => {
-				if (!on) {
-					startEditing(story);
-					updateGlobals({ [editGlobal]: true });
+				if (unsaved && !window.confirm(discardQuestion)) return;
+				if (on) {
+					controller.dispatch({ type: "discard" });
+					updateGlobals({ [editGlobal]: false });
 					return;
 				}
-				const unsaved = editor.phase === "editing" && isDirty(editor.session);
-				if (!unsaved || window.confirm("Discard the unsaved changes?"))
-					updateGlobals({ [editGlobal]: false });
+				startEditing(story);
+				updateGlobals({ [editGlobal]: true });
 			}}
 		>
 			{on ? "Done" : "Edit mock"}
@@ -107,6 +117,9 @@ function EditButton({ controller }: { controller: Controller }) {
 
 addons.register(addonId, () => {
 	const controller = createController(addons.getChannel());
+	window.addEventListener("beforeunload", (event) => {
+		if (hasUnsavedEdits(controller.getState().editor)) event.preventDefault();
+	});
 	addons.add(`${addonId}/tool`, {
 		type: types.TOOL,
 		title: "Edit mock",
