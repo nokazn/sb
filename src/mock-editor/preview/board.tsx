@@ -500,7 +500,12 @@ export function Board({
 							<div
 								key={frame.storyId}
 								data-board-frame={frame.storyId}
-								style={{ ...styles.frame, left: x, top: y }}
+								style={{
+									...styles.frame,
+									left: x,
+									top: y,
+									zIndex: dragged?.storyId === frame.storyId ? 1 : undefined,
+								}}
 							>
 								<div style={styles.titleBar}>
 									<button
