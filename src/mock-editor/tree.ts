@@ -1,4 +1,12 @@
-import type { ElementNode, Node, NodeId, PropValue } from "./model.ts";
+import {
+	type ElementNode,
+	type Literal,
+	type Node,
+	type NodeId,
+	type PropValue,
+	temporaryNodeId,
+} from "./model.ts";
+import type { CatalogComponent, PropType } from "./protocol.ts";
 
 export function findNode(root: Node, id: NodeId): Node | undefined {
 	if (root.id === id) return root;
@@ -130,4 +138,63 @@ export function matchNodeIds(
 		}
 	};
 	return visit(before, after) ? pairs : undefined;
+}
+
+/** Whether the component takes elements as children. */
+export const isContainer = (component: CatalogComponent | undefined) =>
+	component?.props.some(
+		(prop) => prop.name === "children" && prop.type.kind === "node",
+	) ?? false;
+
+function initialValue(type: PropType, name: string): Literal | undefined {
+	switch (type.kind) {
+		case "string":
+			return name;
+		case "number":
+			return 0;
+		case "boolean":
+			return false;
+		case "enum":
+			return type.values[0];
+		default:
+			return undefined;
+	}
+}
+
+/** A new element with the props its component requires, filled with placeholder values. */
+export function elementFromCatalog(
+	component: CatalogComponent,
+	unique: string,
+): ElementNode {
+	const id = temporaryNodeId(unique);
+	const required = component.props.filter((prop) => prop.required);
+	const textChild = required.some(
+		(prop) => prop.name === "children" && prop.type.kind === "string",
+	);
+	return {
+		kind: "element",
+		id,
+		component: component.name,
+		importPath: component.importPath,
+		props: Object.fromEntries(
+			required.flatMap((prop) => {
+				const value =
+					prop.name === "children"
+						? undefined
+						: initialValue(prop.type, component.name);
+				return value === undefined
+					? []
+					: [[prop.name, { kind: "literal", value } as const]];
+			}),
+		),
+		children: textChild
+			? [
+					{
+						kind: "text",
+						id: temporaryNodeId(`${unique}:text`),
+						value: component.name,
+					},
+				]
+			: [],
+	};
 }

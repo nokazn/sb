@@ -12,7 +12,6 @@ import {
 } from "storybook/internal/csf-tools";
 import {
 	type ElementNode,
-	type ElementTemplate,
 	type Literal,
 	type MockFile,
 	type MockStory,
@@ -22,8 +21,10 @@ import {
 	type Position,
 	type ProjectPath,
 	type PropValue,
+	temporaryNodeId,
 	type UnsupportedStory,
 } from "../model.ts";
+import type { MoveStoryParams } from "../protocol.ts";
 import { componentsOf } from "../tree.ts";
 
 export type CsfOptions = {
@@ -115,14 +116,8 @@ export function writeMock(
 
 	for (const { story, current } of targets) {
 		const { x, y } = story.board.position;
-		if (x === current.board.position.x && y === current.board.position.y)
-			continue;
-		const lookup = csf.storyObject(story.exportName);
-		const result = lookup?.ok
-			? lookup.object.set(["parameters", "board", "position"], { x, y })
-			: undefined;
-		if (!result?.ok)
-			throw new Error(`${story.exportName}: cannot write the board position`);
+		if (x !== current.board.position.x || y !== current.board.position.y)
+			setPosition(csf, story.exportName, story.board.position);
 	}
 
 	csf.editor.commit();
@@ -136,33 +131,123 @@ export function writeMock(
 	return { kind: "written", source: printCsf(csf).code };
 }
 
-/** The element an args-only story renders, as a template to place in a mock. */
-export function readArgsStory(
+/** Write the board position of one story, whether or not the editor can open it. */
+export function writePosition(
+	source: string,
+	move: MoveStoryParams,
+): WriteResult {
+	if (hashSource(source) !== move.hash) return { kind: "conflict" };
+	const csf = parseCsf(source, move.path);
+	setPosition(csf, move.exportName, move.position);
+	return { kind: "written", source: printCsf(csf).code };
+}
+
+function setPosition(csf: CsfFile, exportName: string, { x, y }: Position) {
+	const lookup = csf.storyObject(exportName);
+	const result = lookup?.ok
+		? lookup.object.set(["parameters", "board", "position"], { x, y })
+		: undefined;
+	if (!result?.ok)
+		throw new Error(`${exportName}: cannot write the board position`);
+}
+
+export type MockSourceRead =
+	| { readonly kind: "supported"; readonly root: ElementNode }
+	| { readonly kind: "unsupported"; readonly reason: string };
+
+const unsupportedSource = (reason: string): MockSourceRead => ({
+	kind: "unsupported",
+	reason,
+});
+
+/**
+ * The tree a new mock copies from a story: the story's render when all of it lies in the editable
+ * subset, or the one element an args-only story renders. Code outside the subset is not copied,
+ * because it can use names that the new file does not declare.
+ */
+export function readMockSource(
 	source: string,
 	path: ProjectPath,
 	exportName: string,
 	options: CsfOptions,
-): ElementTemplate {
+): MockSourceRead {
 	const csf = parseCsf(source, path);
+	const lookup = csf.storyObject(exportName);
+	if (!lookup?.ok)
+		return unsupportedSource(
+			lookup?.diagnostic.message ?? `${path} has no story ${exportName}`,
+		);
+	const meta = csf
+		.objects({ stories: false })
+		.find((object) => object.target.kind === "meta");
+	if (lookup.object.get(["render"]) === undefined)
+		return meta?.get(["render"]) === undefined
+			? readArgsStory(csf, path, [meta, lookup.object], options)
+			: unsupportedSource(
+					"the meta renders its stories with a render function",
+				);
+	const read = readStory(csf, exportName, createReader(csf, path, options));
+	if ("reason" in read) return unsupportedSource(read.reason);
+	if (read.story.readonlyStatements.length > 0)
+		return unsupportedSource(
+			"render runs code before it returns the JSX, such as hook calls",
+		);
+	if (hasOpaque(read.story.root))
+		return unsupportedSource(
+			"render has code outside the editable subset, such as expression props",
+		);
+	return { kind: "supported", root: read.story.root };
+}
+
+const hasOpaque = (node: Node): boolean =>
+	node.kind === "opaque" ||
+	(node.kind === "element" &&
+		(Object.values(node.props).some((prop) => prop.kind === "opaque") ||
+			node.children.some(hasOpaque)));
+
+/** The element an args-only story renders, with the literal args of the meta and the story. */
+function readArgsStory(
+	csf: CsfFile,
+	path: ProjectPath,
+	objects: readonly (CsfObject | undefined)[],
+	options: CsfOptions,
+): MockSourceRead {
 	const component = csf.componentImport;
 	if (!component || component.imported !== component.local)
-		throw new Error(`${path}: the meta has no named component import`);
+		return unsupportedSource("the meta has no component imported by name");
 	const importPath = options.componentModule(
 		resolveImportPath(path, component.source),
 	);
 	if (!importPath)
-		throw new Error(`${component.source} is not a component module`);
-	const lookup = csf.storyObject(exportName);
-	if (!lookup?.ok) throw new Error(`${path}: no readable story ${exportName}`);
-	const meta = csf
-		.objects({ stories: false })
-		.find((object) => object.target.kind === "meta");
-	const props = Object.fromEntries(
-		Object.entries({ ...literalArgs(meta), ...literalArgs(lookup.object) }).map(
-			([name, value]) => [name, { kind: "literal", value } as const],
-		),
+		return unsupportedSource(`${component.source} is not a component module`);
+	const { children, ...args } = Object.fromEntries(
+		objects.flatMap((object) => Object.entries(literalArgs(object))),
 	);
-	return { component: component.local, importPath, props };
+	return {
+		kind: "supported",
+		root: {
+			kind: "element",
+			id: temporaryNodeId("args"),
+			component: component.local,
+			importPath,
+			props: Object.fromEntries(
+				Object.entries(args).map(([name, value]) => [
+					name,
+					{ kind: "literal", value } as const,
+				]),
+			),
+			children:
+				typeof children === "string"
+					? [
+							{
+								kind: "text",
+								id: temporaryNodeId("args:text"),
+								value: children,
+							},
+						]
+					: [],
+		},
+	};
 }
 
 /** Read one arg at a time, because `getValue` gives up on an object that holds any function. */
@@ -227,8 +312,15 @@ function readStory(
 	exportName: string,
 	reader: Reader,
 ): StoryRead {
-	const unsupported = (reason: string) => ({ exportName, reason });
 	const lookup = csf.storyObject(exportName);
+	const board = {
+		position: readPosition(
+			lookup?.ok
+				? lookup.object.getValue(["parameters", "board", "position"])
+				: undefined,
+		),
+	};
+	const unsupported = (reason: string) => ({ exportName, reason, board });
 	if (!lookup?.ok)
 		return unsupported(lookup?.diagnostic.message ?? "story not found");
 	const render = lookup.object.node?.properties.find(
@@ -268,11 +360,7 @@ function readStory(
 		jsx,
 		story: {
 			exportName,
-			board: {
-				position: readPosition(
-					lookup.object.getValue(["parameters", "board", "position"]),
-				),
-			},
+			board,
 			root,
 			readonlyStatements: statements.map((statement) =>
 				code.slice(statement.start, statement.end),
@@ -682,4 +770,55 @@ function addImports(csf: CsfFile, file: MockFile, options: CsfOptions) {
 		);
 		if (!result.ok) throw new Error(result.diagnostic.message);
 	}
+}
+
+/** The story a new mock file holds. */
+export const newMockExportName = "Default";
+
+export type NewMock = {
+	readonly path: ProjectPath;
+	/** Matches the protocol's `mockNamePattern`. */
+	readonly name: string;
+	readonly root: ElementNode;
+	readonly position: Position;
+	/** The module that exports the `Meta` and `StoryObj` types: the Storybook framework package. */
+	readonly typesModule: string;
+};
+
+/** The code of a new mock file whose one story renders `root` at `position` on the board. */
+export function createMockSource(mock: NewMock, options: CsfOptions): string {
+	const indentUnit = "\t";
+	const { x, y } = mock.position;
+	const code = [
+		`import type { Meta, StoryObj } from ${JSON.stringify(mock.typesModule)};`,
+		"",
+		`const meta = { title: ${JSON.stringify(`Mocks/${mock.name}`)} } satisfies Meta;`,
+		"export default meta;",
+		"",
+		`export const ${newMockExportName}: StoryObj = {`,
+		`${indentUnit}parameters: { board: { position: { x: ${x}, y: ${y} } } },`,
+		`${indentUnit}render: () => (`,
+		`${indentUnit.repeat(2)}${createPrinter("", new Map(), indentUnit).place(mock.root, indentUnit.repeat(2))}`,
+		`${indentUnit}),`,
+		"};",
+		"",
+	].join("\n");
+	const csf = parseCsf(code, mock.path);
+	addImports(
+		csf,
+		{
+			path: mock.path,
+			hash: hashSource(code),
+			stories: [
+				{
+					exportName: newMockExportName,
+					board: { position: mock.position },
+					root: mock.root,
+					readonlyStatements: [],
+				},
+			],
+		},
+		options,
+	);
+	return printCsf(csf).code;
 }

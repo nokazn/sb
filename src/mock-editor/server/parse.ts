@@ -4,9 +4,15 @@ import type {
 	MockStory,
 	Node,
 	NodeId,
+	Position,
 	PropValue,
 } from "../model.ts";
-import type { Method, Methods } from "../protocol.ts";
+import {
+	type Method,
+	type Methods,
+	type MockSource,
+	mockNamePattern,
+} from "../protocol.ts";
 
 /** A request the editor should never send: the server answers it with an error and writes nothing. */
 export class InvalidRequestError extends Error {}
@@ -34,6 +40,40 @@ export function parseRequest(message: unknown): Request {
 				method,
 				params: { file: mockFile(record(parsed, "params").file) },
 			};
+		case "moveStory": {
+			const fields = record(parsed, "params");
+			return {
+				id: requestId,
+				method,
+				params: {
+					path: string(fields.path, "params.path"),
+					exportName: matching(
+						identifier,
+						fields.exportName,
+						"params.exportName",
+					),
+					position: position(fields.position, "params.position"),
+					hash: string(fields.hash, "params.hash"),
+				},
+			};
+		}
+		case "checkMockSource":
+			return {
+				id: requestId,
+				method,
+				params: { source: mockSource(record(parsed, "params").source) },
+			};
+		case "createMock": {
+			const fields = record(parsed, "params");
+			return {
+				id: requestId,
+				method,
+				params: {
+					name: matching(mockNamePattern, fields.name, "params.name"),
+					source: mockSource(fields.source),
+				},
+			};
+		}
 		default:
 			return fail(`unknown method ${String(method)}`);
 	}
@@ -87,20 +127,51 @@ function mockFile(value: unknown): MockFile {
 	};
 }
 
+function position(value: unknown, at: string): Position {
+	const fields = record(value, at);
+	return {
+		x: finiteNumber(fields.x, `${at}.x`),
+		y: finiteNumber(fields.y, `${at}.y`),
+	};
+}
+
+function mockSource(value: unknown): MockSource {
+	const fields = record(value, "params.source");
+	switch (fields.kind) {
+		case "blank":
+			return {
+				kind: "blank",
+				component: matching(
+					identifier,
+					fields.component,
+					"params.source.component",
+				),
+			};
+		case "story":
+			return {
+				kind: "story",
+				path: string(fields.path, "params.source.path"),
+				exportName: matching(
+					identifier,
+					fields.exportName,
+					"params.source.exportName",
+				),
+			};
+		default:
+			return fail("params.source.kind is unknown");
+	}
+}
+
 function mockStory(value: unknown, at: string): MockStory {
 	const story = record(value, at);
-	const position = record(
-		record(story.board, `${at}.board`).position,
-		`${at}.board.position`,
-	);
 	const root = node(story.root, `${at}.root`);
 	return {
 		exportName: matching(identifier, story.exportName, `${at}.exportName`),
 		board: {
-			position: {
-				x: finiteNumber(position.x, `${at}.board.position.x`),
-				y: finiteNumber(position.y, `${at}.board.position.y`),
-			},
+			position: position(
+				record(story.board, `${at}.board`).position,
+				`${at}.board.position`,
+			),
 		},
 		root:
 			root.kind === "element" ? root : fail(`${at}.root must be an element`),

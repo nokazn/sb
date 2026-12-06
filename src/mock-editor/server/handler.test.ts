@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import {
 	mkdir,
 	mkdtemp,
@@ -9,8 +10,16 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
+import { moveFrame } from "../board.ts";
 import type { MockFile } from "../model.ts";
-import { type Channel, call } from "../protocol.ts";
+import {
+	type Channel,
+	call,
+	type RequestMessage,
+	type ResponseMessage,
+	requestEvent,
+	responseEvent,
+} from "../protocol.ts";
 import { insertNode } from "../tree.ts";
 import { formatWithBiome } from "./format.ts";
 import { createHandlers, serveChannel } from "./handler.ts";
@@ -32,6 +41,7 @@ export const Default: StoryObj = {
 `;
 
 const buttonStories = `import type { Meta, StoryObj } from "@storybook/react-vite";
+import { useState } from "react";
 import { Button } from "./Button.tsx";
 
 const meta = { title: "Components/Button", component: Button } satisfies Meta<typeof Button>;
@@ -39,6 +49,17 @@ export default meta;
 
 export const Primary: StoryObj<typeof meta> = {
 	render: () => <Button label="Save" />,
+};
+
+export const Danger: StoryObj<typeof meta> = {
+	args: { label: "Delete", variant: "danger", disabled: true, onClick: () => {} },
+};
+
+export const Counting: StoryObj<typeof meta> = {
+	render: function Render() {
+		const [count] = useState(0);
+		return <Button label={String(count)} />;
+	},
 };
 `;
 
@@ -71,6 +92,11 @@ beforeEach(async () => {
 	await mkdir(join(projectRoot, "mocks"));
 	await mkdir(join(projectRoot, "src/components"), { recursive: true });
 	await mkdir(join(projectRoot, "outside"));
+	for (const component of ["Button", "Card", "Stack", "Text"])
+		await writeFile(
+			join(projectRoot, `src/components/${component}.tsx`),
+			`export const ${component} = () => null;\n`,
+		);
 	await writeFile(join(projectRoot, "mocks/Login.stories.tsx"), login);
 	await writeFile(
 		join(projectRoot, "src/components/Button.stories.tsx"),
@@ -97,6 +123,7 @@ beforeEach(async () => {
 			loadDocgen: async () =>
 				JSON.parse(docgen.replaceAll("<root>", projectRoot)),
 			format: (source, path) => formatWithBiome(source, path, projectRoot),
+			storyTypesModule: "@storybook/react-vite",
 		}),
 	);
 });
@@ -168,15 +195,10 @@ describe("the mock editor channel", () => {
 		const reread = await call(channel, "readMock", {
 			path: "./mocks/Login.stories.tsx",
 		});
-		expect(result).toEqual({ kind: "saved", file: reread.file });
+		expect(result).toEqual({ kind: "saved", ...reread });
 	});
 
 	it("reads imports without an extension and adds new ones without one", async () => {
-		for (const component of ["Button", "Card", "Stack"])
-			await writeFile(
-				join(projectRoot, `src/components/${component}.tsx`),
-				`export const ${component} = () => null;\n`,
-			);
 		await writeFile(
 			join(projectRoot, "mocks/Login.stories.tsx"),
 			login.replaceAll('.tsx";', '";'),
@@ -269,5 +291,300 @@ describe("the mock editor channel", () => {
 			call(channel, "writeMock", { file: injected }),
 		).rejects.toThrow("is not allowed");
 		expect(await readDisk("mocks/Login.stories.tsx")).toBe(login);
+	});
+});
+
+const settings = `import type { Meta, StoryObj } from "@storybook/react-vite";
+import { Stack } from "../src/components/Stack.tsx";
+
+const meta = { title: "Mocks/Settings" } satisfies Meta;
+export default meta;
+
+export const Default: StoryObj = {
+	parameters: { board: { position: { x: 500, y: 60 } } },
+	render: () => <Stack direction="vertical" />,
+};
+
+export const Notes: StoryObj = {
+	parameters: { board: { position: { x: 1000, y: 400 } } },
+	args: {},
+};
+`;
+
+describe("moving a story on the board", () => {
+	beforeEach(async () => {
+		await writeFile(join(projectRoot, "mocks/Settings.stories.tsx"), settings);
+	});
+
+	it("writes the position of a story, editable or not, and answers the file as written", async () => {
+		const { file } = await call(channel, "readMock", {
+			path: "./mocks/Settings.stories.tsx",
+		});
+		const result = await call(channel, "moveStory", {
+			path: file.path,
+			exportName: "Notes",
+			position: { x: 1200, y: 480 },
+			hash: file.hash,
+		});
+		const saved = await readDisk("mocks/Settings.stories.tsx");
+		expect(saved).toBe(
+			settings.replace("{ x: 1000, y: 400 }", "{ x: 1200, y: 480 }"),
+		);
+		expect(result).toEqual({
+			kind: "saved",
+			...(await call(channel, "readMock", { path: file.path })),
+		});
+		if (result.kind !== "saved") throw new Error("the move conflicted");
+		expect(result.unsupported).toMatchObject([
+			{ exportName: "Notes", board: { position: { x: 1200, y: 480 } } },
+		]);
+	});
+
+	it("answers a conflict and writes nothing when the hash is stale", async () => {
+		const { file } = await call(channel, "readMock", {
+			path: "./mocks/Settings.stories.tsx",
+		});
+		const changedOnDisk = settings.replace("vertical", "horizontal");
+		await writeFile(
+			join(projectRoot, "mocks/Settings.stories.tsx"),
+			changedOnDisk,
+		);
+		await expect(
+			call(channel, "moveStory", {
+				path: file.path,
+				exportName: "Default",
+				position: { x: 0, y: 0 },
+				hash: file.hash,
+			}),
+		).resolves.toEqual({ kind: "conflict" });
+		expect(await readDisk("mocks/Settings.stories.tsx")).toBe(changedOnDisk);
+	});
+
+	it("reads the file again and moves the story once more when the board's hash is stale", async () => {
+		const { file } = await call(channel, "readMock", {
+			path: "./mocks/Settings.stories.tsx",
+		});
+		await writeFile(
+			join(projectRoot, "mocks/Settings.stories.tsx"),
+			settings.replace("vertical", "horizontal"),
+		);
+		const result = await moveFrame(channel, {
+			path: file.path,
+			exportName: "Default",
+			position: { x: 40, y: 80 },
+			hash: file.hash,
+		});
+		expect(result.kind).toBe("saved");
+		expect(await readDisk("mocks/Settings.stories.tsx")).toBe(
+			settings
+				.replace("vertical", "horizontal")
+				.replace("{ x: 500, y: 60 }", "{ x: 40, y: 80 }"),
+		);
+	});
+
+	it("tries only once more after a conflict", async () => {
+		const requests: RequestMessage[] = [];
+		const answers: Record<string, unknown> = {
+			moveStory: { kind: "conflict" },
+			readMock: {
+				file: {
+					path: "./mocks/Settings.stories.tsx",
+					hash: "current",
+					stories: [],
+				},
+				unsupported: [],
+			},
+		};
+		const server = createChannel();
+		server.on(requestEvent, (request: RequestMessage) => {
+			requests.push(request);
+			const response: ResponseMessage = {
+				id: request.id,
+				ok: true,
+				result: JSON.stringify(answers[request.method]),
+			};
+			server.emit(responseEvent, response);
+		});
+		const result = await moveFrame(server, {
+			path: "./mocks/Settings.stories.tsx",
+			exportName: "Default",
+			position: { x: 40, y: 80 },
+			hash: "stale",
+		});
+		expect(result).toEqual({ kind: "conflict" });
+		expect(
+			requests.map(({ method, params }) => [method, JSON.parse(params).hash]),
+		).toEqual([
+			["moveStory", "stale"],
+			["readMock", undefined],
+			["moveStory", "current"],
+		]);
+	});
+});
+
+describe("creating a mock", () => {
+	beforeEach(async () => {
+		await writeFile(join(projectRoot, "mocks/Settings.stories.tsx"), settings);
+	});
+
+	const created = (name: string, imports: string, render: string) =>
+		[
+			'import type { Meta, StoryObj } from "@storybook/react-vite";',
+			imports,
+			"",
+			`const meta = { title: "Mocks/${name}" } satisfies Meta;`,
+			"export default meta;",
+			"",
+			"export const Default: StoryObj = {",
+			"\tparameters: { board: { position: { x: 1480, y: 400 } } },",
+			`\trender: () => ${render},`,
+			"};",
+			"",
+		].join("\n");
+
+	it("starts a blank mock from a container with its required props, right of the rightmost frame", async () => {
+		const result = await call(channel, "createMock", {
+			name: "Profile",
+			source: { kind: "blank", component: "Card" },
+		});
+		expect(result).toEqual({
+			path: "./mocks/Profile.stories.tsx",
+			exportName: "Default",
+		});
+		expect(await readDisk("mocks/Profile.stories.tsx")).toBe(
+			created(
+				"Profile",
+				'import { Card } from "../src/components/Card";',
+				'<Card title="Card" />',
+			),
+		);
+		const { file } = await call(channel, "readMock", { path: result.path });
+		expect(file.stories[0]?.root).toMatchObject({ component: "Card" });
+	});
+
+	it("copies the one element of an args-only story with its literal args", async () => {
+		await call(channel, "createMock", {
+			name: "DeleteButton",
+			source: {
+				kind: "story",
+				path: "./src/components/Button.stories.tsx",
+				exportName: "Danger",
+			},
+		});
+		expect(await readDisk("mocks/DeleteButton.stories.tsx")).toBe(
+			created(
+				"DeleteButton",
+				'import { Button } from "../src/components/Button";',
+				'<Button label="Delete" variant="danger" disabled />',
+			),
+		);
+		expect(await readDisk("src/components/Button.stories.tsx")).toBe(
+			buttonStories,
+		);
+	});
+
+	it("copies the render of a story whose JSX is all in the editable subset", async () => {
+		await call(channel, "createMock", {
+			name: "LoginCopy",
+			source: {
+				kind: "story",
+				path: "./mocks/Login.stories.tsx",
+				exportName: "Default",
+			},
+		});
+		expect(await readDisk("mocks/LoginCopy.stories.tsx")).toBe(
+			created(
+				"LoginCopy",
+				[
+					'import { Button } from "../src/components/Button";',
+					'import { Stack } from "../src/components/Stack";',
+				].join("\n"),
+				[
+					"(",
+					'\t\t<Stack direction="vertical" gap={12}>',
+					'\t\t\t<Button label="Continue" variant="primary" />',
+					"\t\t</Stack>",
+					"\t)",
+				].join("\n"),
+			),
+		);
+		expect(await readDisk("mocks/Login.stories.tsx")).toBe(login);
+	});
+
+	it("tells why a story cannot be copied, and creates nothing from it", async () => {
+		const source = {
+			kind: "story",
+			path: "./src/components/Button.stories.tsx",
+			exportName: "Counting",
+		} as const;
+		const reason =
+			"render runs code before it returns the JSX, such as hook calls";
+		await expect(call(channel, "checkMockSource", { source })).resolves.toEqual(
+			{ kind: "unsupported", reason },
+		);
+		await expect(
+			call(channel, "checkMockSource", {
+				source: { ...source, exportName: "Danger" },
+			}),
+		).resolves.toEqual({ kind: "supported" });
+		await expect(
+			call(channel, "createMock", { name: "Counter", source }),
+		).rejects.toThrow(reason);
+		await expect(
+			call(channel, "createMock", {
+				name: "Counter",
+				source: { kind: "blank", component: "Button" },
+			}),
+		).rejects.toThrow("Button does not take elements as children");
+		expect(existsSync(join(projectRoot, "mocks/Counter.stories.tsx"))).toBe(
+			false,
+		);
+	});
+
+	it.each(["profile", "Pro-file", "../Profile", "Profile.stories"])(
+		"refuses the name %s",
+		async (name) => {
+			await expect(
+				call(channel, "createMock", {
+					name,
+					source: { kind: "blank", component: "Stack" },
+				}),
+			).rejects.toThrow("params.name is not allowed");
+		},
+	);
+
+	it("refuses to overwrite an existing file", async () => {
+		await expect(
+			call(channel, "createMock", {
+				name: "Login",
+				source: { kind: "blank", component: "Stack" },
+			}),
+		).rejects.toThrow("./mocks/Login.stories.tsx already exists");
+		expect(await readDisk("mocks/Login.stories.tsx")).toBe(login);
+	});
+
+	it("refuses to read a source outside the project or that is not a story file", async () => {
+		const elsewhere = await realpath(
+			await mkdtemp(join(tmpdir(), "mock-editor-elsewhere-")),
+		);
+		await writeFile(join(elsewhere, "Secret.stories.tsx"), login);
+		await symlink(
+			join(elsewhere, "Secret.stories.tsx"),
+			join(projectRoot, "src/components/Secret.stories.tsx"),
+		);
+		for (const path of [
+			"./src/components/Secret.stories.tsx",
+			"./../Secret.stories.tsx",
+			"./src/components/Button.tsx",
+		])
+			await expect(
+				call(channel, "createMock", {
+					name: "Stolen",
+					source: { kind: "story", path, exportName: "Default" },
+				}),
+			).rejects.toThrow(`${path} is not a story file in the project`);
+		expect(existsSync(join(projectRoot, "mocks/Stolen.stories.tsx"))).toBe(
+			false,
+		);
 	});
 });

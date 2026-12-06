@@ -15,7 +15,7 @@ import {
 	removeNode,
 	updateNode,
 } from "../tree.ts";
-import { type CsfOptions, readArgsStory, readMock, writeMock } from "./csf.ts";
+import { type CsfOptions, readMock, readMockSource, writeMock } from "./csf.ts";
 import { formatWithBiome } from "./format.ts";
 
 const options: CsfOptions = {
@@ -414,13 +414,16 @@ describe("readMock and writeMock", () => {
 	});
 
 	it("places an args-only story as one element", () => {
-		const template = readArgsStory(
+		const copied = readMockSource(
 			buttonStories,
 			buttonStoriesPath,
 			"Danger",
 			options,
 		);
+		if (copied.kind !== "supported") throw new Error(copied.reason);
+		const { id: _id, ...template } = copied.root;
 		expect(template).toEqual({
+			kind: "element",
 			component: "Button",
 			importPath: "./src/components/Button.tsx",
 			props: {
@@ -428,18 +431,14 @@ describe("readMock and writeMock", () => {
 				variant: literal("danger"),
 				disabled: literal(true),
 			},
+			children: [],
 		});
 		const { source } = save(
 			login,
 			loginPath,
 			editRoot((root) => {
 				const card = findElement(root, named("Card"));
-				return insertNode(root, card.id, card.children.length, {
-					kind: "element",
-					id: temporaryNodeId("danger"),
-					children: [],
-					...template,
-				});
+				return insertNode(root, card.id, card.children.length, copied.root);
 			}),
 		);
 		expect(changedLines(login, source).added).toEqual([
@@ -478,17 +477,28 @@ describe("readMock and writeMock", () => {
 		expect(matchNodeIds(edited.root, reread.root)).toBeDefined();
 	});
 
-	it("reports the stories it cannot open and why", () => {
+	it("reports the stories it cannot open, why, and where they sit on the board", () => {
 		const source = `${login}
-export const ArgsOnly: StoryObj = { args: { label: "x" } };
+export const ArgsOnly: StoryObj = {
+	parameters: { board: { position: { x: 480, y: 40 } } },
+	args: { label: "x" },
+};
 
 export const Fragment: StoryObj = { render: () => <></> };
 `;
 		const { file, unsupported } = readMock(source, loginPath, options);
 		expect(file.stories.map((story) => story.exportName)).toEqual(["Default"]);
-		expect(unsupported.map((story) => story.exportName)).toEqual([
-			"ArgsOnly",
-			"Fragment",
+		expect(unsupported).toEqual([
+			{
+				exportName: "ArgsOnly",
+				reason: "the story has no inline render function",
+				board: { position: { x: 480, y: 40 } },
+			},
+			{
+				exportName: "Fragment",
+				reason: "render does not return a JSX element",
+				board: { position: { x: 0, y: 0 } },
+			},
 		]);
 	});
 

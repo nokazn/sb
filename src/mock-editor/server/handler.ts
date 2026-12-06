@@ -1,23 +1,32 @@
 import { existsSync } from "node:fs";
-import { readFile, realpath, writeFile } from "node:fs/promises";
-import { resolve, sep } from "node:path";
-import type { MockFile, ProjectPath } from "../model.ts";
+import { glob, readFile, realpath, writeFile } from "node:fs/promises";
+import { join, resolve, sep } from "node:path";
+import { nextBoardPosition } from "../board.ts";
+import type { MockFile, Position, ProjectPath } from "../model.ts";
 import {
 	type Channel,
+	isStoryPath,
 	isWritablePath,
 	type Method,
 	type Methods,
+	type MockSource,
 	type ResponseMessage,
 	requestEvent,
 	responseEvent,
+	type WriteMockResult,
 } from "../protocol.ts";
-import { matchNodeIds } from "../tree.ts";
+import { elementFromCatalog, isContainer, matchNodeIds } from "../tree.ts";
 import { catalogFromDocgen } from "./catalog.ts";
 import {
 	type CsfOptions,
+	createMockSource,
+	type MockSourceRead,
 	moduleExtension,
+	newMockExportName,
 	readMock,
+	readMockSource,
 	writeMock,
+	writePosition,
 } from "./csf.ts";
 import { parseRequest } from "./parse.ts";
 
@@ -29,9 +38,9 @@ export type HandlerOptions = {
 	/** The payloads of Storybook's `core/docgen` service. */
 	readonly loadDocgen: () => Promise<unknown>;
 	readonly format: (source: string, path: ProjectPath) => Promise<string>;
+	/** The module new mocks import the `Meta` and `StoryObj` types from. */
+	readonly storyTypesModule: string;
 };
-
-export class NotWritableError extends Error {}
 
 /** The extensions an import without one may resolve to, in the order TypeScript tries them. */
 const sourceExtensions = [".ts", ".tsx", ".js", ".jsx"];
@@ -62,7 +71,7 @@ export function createHandlers(options: HandlerOptions): Handlers {
 
 	const locate = async (path: ProjectPath) => {
 		const refuse = () =>
-			new NotWritableError(
+			new Error(
 				`${path} is not a story file in ${options.writableDirectories.join(", ")}`,
 			);
 		if (!isWritablePath(path, options.writableDirectories)) throw refuse();
@@ -79,38 +88,164 @@ export function createHandlers(options: HandlerOptions): Handlers {
 		return real;
 	};
 
+	/** The real path of a story file anywhere in the project, which the editor may only read. */
+	const locateReadable = async (path: ProjectPath) => {
+		const refuse = () =>
+			new Error(`${path} is not a story file in the project`);
+		if (!isStoryPath(path)) throw refuse();
+		const [real, root] = await Promise.all([
+			realpath(resolve(options.projectRoot, path)),
+			realpath(options.projectRoot),
+		]);
+		if (!real.startsWith(`${root}${sep}`)) throw refuse();
+		return real;
+	};
+
+	const loadCatalog = async () =>
+		catalogFromDocgen(
+			await options.loadDocgen(),
+			options.projectRoot,
+			options.isComponentModule,
+		);
+
+	const read = (source: string, path: ProjectPath) =>
+		readMock(source, path, csfOptions);
+
+	/** Write `next` over `current` unless the file changed on disk meanwhile. */
+	const commit = async (
+		location: string,
+		path: ProjectPath,
+		current: string,
+		next: string,
+	): Promise<WriteMockResult> => {
+		if (next === current) return { kind: "saved", ...read(current, path) };
+		const formatted = await options.format(next, path);
+		if ((await readFile(location, "utf8")) !== current)
+			return { kind: "conflict" };
+		await writeFile(location, formatted);
+		return { kind: "saved", ...read(formatted, path) };
+	};
+
+	const readSource = async (source: MockSource): Promise<MockSourceRead> => {
+		if (source.kind === "story")
+			return readMockSource(
+				await readFile(await locateReadable(source.path), "utf8"),
+				source.path,
+				source.exportName,
+				csfOptions,
+			);
+		const component = (await loadCatalog()).find(
+			({ name }) => name === source.component,
+		);
+		if (!component)
+			return {
+				kind: "unsupported",
+				reason: `${source.component} is not in the catalog`,
+			};
+		return isContainer(component)
+			? { kind: "supported", root: elementFromCatalog(component, "root") }
+			: {
+					kind: "unsupported",
+					reason: `${source.component} does not take elements as children`,
+				};
+	};
+
+	/** The board positions of every story in the writable directories. */
+	const boardPositions = async (): Promise<Position[]> => {
+		const files: string[] = [];
+		for await (const file of glob(
+			options.writableDirectories.map(
+				(directory) => `${directory}/**/*.stories.{tsx,jsx}`,
+			),
+			{ cwd: options.projectRoot },
+		))
+			files.push(file);
+		const reads = await Promise.all(
+			files.map(async (file) => {
+				const path = `./${file.split(sep).join("/")}`;
+				const source = await readFile(
+					resolve(options.projectRoot, file),
+					"utf8",
+				);
+				// A file that does not parse shows no frame on the board, so it has no place to keep clear.
+				try {
+					return read(source, path);
+				} catch {
+					return undefined;
+				}
+			}),
+		);
+		return reads.flatMap((result) =>
+			result
+				? [...result.file.stories, ...result.unsupported].map(
+						(story) => story.board.position,
+					)
+				: [],
+		);
+	};
+
 	return {
 		catalog: async () => ({
-			components: catalogFromDocgen(
-				await options.loadDocgen(),
-				options.projectRoot,
-				options.isComponentModule,
-			),
+			components: await loadCatalog(),
 			writableDirectories: options.writableDirectories,
 		}),
 
 		readMock: async ({ path }) =>
-			readMock(await readFile(await locate(path), "utf8"), path, csfOptions),
+			read(await readFile(await locate(path), "utf8"), path),
 
 		writeMock: async ({ file }) => {
 			const location = await locate(file.path);
 			const current = await readFile(location, "utf8");
 			const written = writeMock(current, file, csfOptions);
 			if (written.kind === "conflict") return { kind: "conflict" };
-			if (written.source === current)
-				return {
-					kind: "saved",
-					file: readMock(current, file.path, csfOptions).file,
-				};
-			assertWritten(file, readMock(written.source, file.path, csfOptions).file);
-			const formatted = await options.format(written.source, file.path);
-			if ((await readFile(location, "utf8")) !== current)
-				return { kind: "conflict" };
-			await writeFile(location, formatted);
-			return {
-				kind: "saved",
-				file: readMock(formatted, file.path, csfOptions).file,
-			};
+			assertWritten(file, read(written.source, file.path).file);
+			return commit(location, file.path, current, written.source);
+		},
+
+		moveStory: async (move) => {
+			const location = await locate(move.path);
+			const current = await readFile(location, "utf8");
+			const written = writePosition(current, move);
+			if (written.kind === "conflict") return { kind: "conflict" };
+			return commit(location, move.path, current, written.source);
+		},
+
+		checkMockSource: async ({ source }) => {
+			const result = await readSource(source);
+			return result.kind === "supported" ? { kind: "supported" } : result;
+		},
+
+		createMock: async ({ name, source }) => {
+			const [directory] = options.writableDirectories;
+			if (directory === undefined)
+				throw new Error("no writable directory is configured");
+			const path = `./${directory}/${name}.stories.tsx`;
+			const location = join(
+				await realpath(resolve(options.projectRoot, directory)),
+				`${name}.stories.tsx`,
+			);
+			if (existsSync(location)) throw new Error(`${path} already exists`);
+			const copied = await readSource(source);
+			if (copied.kind === "unsupported") throw new Error(copied.reason);
+			const code = createMockSource(
+				{
+					path,
+					name,
+					root: copied.root,
+					position: nextBoardPosition(await boardPositions()),
+					typesModule: options.storyTypesModule,
+				},
+				csfOptions,
+			);
+			const [story] = read(code, path).file.stories;
+			if (!story || !matchNodeIds(copied.root, story.root))
+				throw new Error(
+					`${path}: the new code does not read back as the copied tree, so nothing was created`,
+				);
+			await writeFile(location, await options.format(code, path), {
+				flag: "wx",
+			});
+			return { path, exportName: newMockExportName };
 		},
 	};
 }
@@ -161,5 +296,11 @@ function dispatch(
 			return handlers.readMock(request.params);
 		case "writeMock":
 			return handlers.writeMock(request.params);
+		case "moveStory":
+			return handlers.moveStory(request.params);
+		case "checkMockSource":
+			return handlers.checkMockSource(request.params);
+		case "createMock":
+			return handlers.createMock(request.params);
 	}
 }

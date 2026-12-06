@@ -46,18 +46,14 @@ export type OpaqueNode = {
 
 export type Node = ElementNode | TextNode | OpaqueNode;
 
-/** The parts of an element that a palette entry or an args-only story supplies. */
-export type ElementTemplate = Pick<
-	ElementNode,
-	"component" | "importPath" | "props"
->;
-
 export type Position = { readonly x: number; readonly y: number };
+
+/** Where a story's frame sits on the board: `parameters.board.position`, or the origin when it has none. */
+export type BoardPlacement = { readonly position: Position };
 
 export type MockStory = {
 	readonly exportName: string;
-	/** `parameters.board.position`, or the origin when the story has none. */
-	readonly board: { readonly position: Position };
+	readonly board: BoardPlacement;
 	readonly root: ElementNode;
 	/** Statements in `render` before the returned JSX, such as hook calls. */
 	readonly readonlyStatements: readonly string[];
@@ -76,8 +72,9 @@ export type MockFile = {
 	readonly stories: readonly MockStory[];
 };
 
-/** A story of a mock file that the editor cannot open, and why. */
+/** A story of a mock file that the editor cannot open, and why. It still has a frame on the board. */
 export type UnsupportedStory = {
 	readonly exportName: string;
 	readonly reason: string;
+	readonly board: BoardPlacement;
 };

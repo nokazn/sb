@@ -1,6 +1,7 @@
 import { matchesGlob } from "node:path";
 import { fileURLToPath } from "node:url";
 import { getService } from "storybook/internal/core-server";
+import type { Options } from "storybook/internal/types";
 import type { InlineConfig, Plugin } from "vite";
 import type { Channel } from "./protocol.ts";
 import { formatWithBiome } from "./server/format.ts";
@@ -91,10 +92,11 @@ export const viteFinal = (
 
 export const experimental_serverChannel = async (
 	channel: Channel,
-	options: Partial<MockEditorOptions>,
+	options: Partial<MockEditorOptions> & Pick<Options, "presets">,
 ) => {
 	const projectRoot = process.cwd();
 	const settings = settingsOf(options);
+	const framework = await options.presets.apply("framework");
 	serveChannel(
 		channel,
 		createHandlers({
@@ -106,6 +108,8 @@ export const experimental_serverChannel = async (
 					internal: true,
 				}).queries.docgenForAllComponents.loaded(),
 			format: (source, path) => formatWithBiome(source, path, projectRoot),
+			storyTypesModule:
+				typeof framework === "string" ? framework : framework.name,
 		}),
 	);
 	return channel;

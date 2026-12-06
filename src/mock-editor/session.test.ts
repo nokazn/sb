@@ -100,7 +100,13 @@ describe("editorReducer", () => {
 				exportName: "Other",
 				result: {
 					file: loaded,
-					unsupported: [{ exportName: "Other", reason: "no render" }],
+					unsupported: [
+						{
+							exportName: "Other",
+							reason: "no render",
+							board: { position: { x: 0, y: 0 } },
+						},
+					],
 				},
 			} as const,
 		].reduce<EditorState>(editorReducer, closedEditor);

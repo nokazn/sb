@@ -5,19 +5,8 @@ import {
 	canvasReadyEvent,
 	canvasStateEvent,
 } from "../canvas-protocol.ts";
-import {
-	type ElementNode,
-	type Literal,
-	type NodeId,
-	temporaryNodeId,
-} from "../model.ts";
-import {
-	type Catalog,
-	type CatalogComponent,
-	type Channel,
-	call,
-	type PropType,
-} from "../protocol.ts";
+import type { NodeId } from "../model.ts";
+import { type Catalog, type Channel, call } from "../protocol.ts";
 import {
 	closedEditor,
 	type EditorAction,
@@ -26,6 +15,7 @@ import {
 	fileToSave,
 	insertionPoint,
 } from "../session.ts";
+import { elementFromCatalog, isContainer } from "../tree.ts";
 
 export type CatalogState =
 	| { readonly kind: "loading" }
@@ -73,11 +63,6 @@ const messageOf = (error: unknown) =>
 
 const componentsOf = (catalog: CatalogState) =>
 	catalog.kind === "loaded" ? catalog.catalog.components : [];
-
-const isContainer = (component: CatalogComponent | undefined) =>
-	component?.props.some(
-		(prop) => prop.name === "children" && prop.type.kind === "node",
-	) ?? false;
 
 /** The Manager's side of the editor: the session store, the server calls and the canvas sync. */
 export function createController(channel: Channel) {
@@ -208,58 +193,5 @@ export function createController(channel: Channel) {
 		close: () => dispatch({ type: "close" }),
 		save,
 		insertComponent,
-	};
-}
-
-function initialValue(type: PropType, name: string): Literal | undefined {
-	switch (type.kind) {
-		case "string":
-			return name;
-		case "number":
-			return 0;
-		case "boolean":
-			return false;
-		case "enum":
-			return type.values[0];
-		default:
-			return undefined;
-	}
-}
-
-/** A new element with the props its component requires, filled with placeholder values. */
-function elementFromCatalog(
-	component: CatalogComponent,
-	unique: string,
-): ElementNode {
-	const id = temporaryNodeId(unique);
-	const required = component.props.filter((prop) => prop.required);
-	const textChild = required.some(
-		(prop) => prop.name === "children" && prop.type.kind === "string",
-	);
-	return {
-		kind: "element",
-		id,
-		component: component.name,
-		importPath: component.importPath,
-		props: Object.fromEntries(
-			required.flatMap((prop) => {
-				const value =
-					prop.name === "children"
-						? undefined
-						: initialValue(prop.type, component.name);
-				return value === undefined
-					? []
-					: [[prop.name, { kind: "literal", value } as const]];
-			}),
-		),
-		children: textChild
-			? [
-					{
-						kind: "text",
-						id: temporaryNodeId(`${unique}:text`),
-						value: component.name,
-					},
-				]
-			: [],
 	};
 }
