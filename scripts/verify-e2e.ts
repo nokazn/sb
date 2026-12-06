@@ -3,7 +3,9 @@
  * edit, palette drop, prop edits, typing, move, undo, redo and save, then checks the saved CSF and
  * the rendered story. Then the board: frames at their saved places, a frame move that survives a
  * reload, copying a component story into a mock, and a save after the board moved the edited mock.
- * Screenshots and the saved diff go to e2e-output/.
+ * Then Tailwind: picking tokens and an arbitrary value shows on the canvas before the save, and the
+ * saved className renders through the project's own Tailwind build. Screenshots and the saved diff
+ * go to e2e-output/.
  */
 import assert from "node:assert/strict";
 import { type ChildProcess, spawn } from "node:child_process";
@@ -24,6 +26,34 @@ const buttonStoriesPath = join(
 	projectRoot,
 	"src/components/Button.stories.tsx",
 );
+/**
+ * The mock the e2e styles. It sits outside the gitignored `mocks/__e2e__/`, because Tailwind's
+ * scanner skips ignored files and the saved classes must reach Tailwind's own build.
+ */
+const styledPath = join(projectRoot, "mocks/E2EStyled.stories.tsx");
+const styledStoryId = "mocks-e2e-styled--default";
+const styledSource = `import type { Meta, StoryObj } from "@storybook/react-vite";
+import { Button } from "../src/components/Button.tsx";
+import { Card } from "../src/components/Card.tsx";
+import { Stack } from "../src/components/Stack.tsx";
+
+const meta = { title: "Mocks/E2E Styled" } satisfies Meta;
+export default meta;
+
+export const Default: StoryObj = {
+	parameters: { board: { position: { x: 0, y: 1200 } } },
+	render: () => (
+		<Stack direction="vertical" gap={12}>
+			<Card
+				title="Styled"
+				className="shadow-sm hover:bg-slate-100 bg-white p-2 ring-1"
+			>
+				<Button label="Raw" className="font-bold" />
+			</Card>
+		</Stack>
+	),
+};
+`;
 /** A module inside the components globs that no story uses, like an app's entry module. */
 const entryDirectory = join(projectRoot, "src/components/__e2e__");
 const entryPath = join(entryDirectory, "main.tsx");
@@ -789,6 +819,165 @@ async function runBoard(page: Page, dialogs: Dialogs) {
 	});
 }
 
+/** Wait until Storybook's index lists the story, as it does a while after its file appears. */
+async function waitForIndexed(id: string) {
+	for (let attempt = 0; attempt < 120; attempt++) {
+		const index = (await fetch(`${baseUrl}/index.json`).then((response) =>
+			response.json(),
+		)) as { entries: Record<string, unknown> };
+		if (id in index.entries) return;
+		await sleep(500);
+	}
+	throw new Error(`Storybook did not index ${id}`);
+}
+
+async function waitForStyle(
+	frame: Frame,
+	selector: string,
+	expected: Readonly<Record<string, string>>,
+	step: string,
+) {
+	const read = () =>
+		frame.$eval(
+			selector,
+			(element, properties) => {
+				const style = getComputedStyle(element);
+				return Object.fromEntries(
+					properties.map((property) => [
+						property,
+						style.getPropertyValue(property),
+					]),
+				);
+			},
+			Object.keys(expected),
+		);
+	let actual = await read();
+	for (
+		let attempt = 0;
+		attempt < 100 && !isDeepStrictEqual(actual, expected);
+		attempt++
+	) {
+		await sleep(100);
+		actual = await read();
+	}
+	assert.deepEqual(actual, expected, step);
+	log(step, actual);
+}
+
+/**
+ * Which style sheets of the canvas have a rule for `selector`: the editor's sheet of picked classes,
+ * or the project's own Tailwind build.
+ */
+const sheetsWithRule = (frame: Frame, selector: string) =>
+	frame.evaluate((wanted) => {
+		const hasRule = (rules: CSSRuleList): boolean =>
+			[...rules].some(
+				(rule) =>
+					(rule instanceof CSSStyleRule && rule.selectorText === wanted) ||
+					("cssRules" in rule && hasRule(rule.cssRules as CSSRuleList)),
+			);
+		return [...document.styleSheets]
+			.filter((sheet) => hasRule(sheet.cssRules))
+			.map((sheet) =>
+				(sheet.ownerNode as HTMLElement | null)?.hasAttribute(
+					"data-mock-editor-classes",
+				)
+					? "editor"
+					: "project",
+			);
+	}, selector);
+
+async function runStyles(page: Page) {
+	await writeFile(styledPath, styledSource);
+	await waitForIndexed(styledStoryId);
+	await page.goto(`${baseUrl}/?path=/story/${styledStoryId}`, {
+		waitUntil: "domcontentloaded",
+	});
+	const frame = await previewFrame(page);
+	await frame.waitForSelector("section.card", { timeout: 120_000 });
+	assert.deepEqual(
+		await sheetsWithRule(frame, ".bg-accent"),
+		[],
+		"bg-accent has CSS before anything uses it",
+	);
+	await page.waitForSelector("[data-testid=mock-edit-toggle]", {
+		timeout: 60_000,
+	});
+	await page.click("[data-testid=mock-edit-toggle]");
+	await frame.waitForSelector("[data-mock-editor-overlay]", {
+		timeout: 30_000,
+	});
+	await waitForPanelText(page, "mock-status", "Saved");
+
+	const [titleBox] = await boxesIn(page, frame, "h3.card-title");
+	assert.ok(titleBox, "no card title on the canvas");
+	await page.mouse.click(center(titleBox).x, center(titleBox).y);
+	await waitForPanelText(page, "mock-selection", "<Card> Styled");
+	await page.select("select[data-style=background]", "accent");
+	await page.select("select[data-style=padding]", "6");
+	await waitForStyle(
+		frame,
+		"section.card",
+		{ "background-color": "rgb(245, 158, 11)", "padding-top": "24px" },
+		"the picked background and padding tokens show on the canvas before the save",
+	);
+	assert.deepEqual(
+		await sheetsWithRule(frame, ".bg-accent"),
+		["editor"],
+		"the canvas does not take bg-accent from the editor's compiled CSS",
+	);
+	await page.screenshot({ path: join(outputDirectory, "14-style-tokens.png") });
+
+	const rawBox = await boxOfButton(page, frame, "Raw");
+	await page.mouse.click(center(rawBox).x, center(rawBox).y);
+	await waitForPanelText(page, "mock-selection", "<Button> Raw");
+	await page.click("input[data-style-raw=background]");
+	await page.keyboard.type("#123456");
+	await page.click("[data-testid=mock-status]");
+	await waitForStyle(
+		frame,
+		"button.button",
+		{ "background-color": "rgb(18, 52, 86)" },
+		"an arbitrary background color shows on the canvas before the save",
+	);
+	await page.screenshot({ path: join(outputDirectory, "15-style-raw.png") });
+
+	await page.click("[data-testid=mock-save]");
+	await waitForPanelText(page, "mock-status", "Saved");
+	const saved = await readFile(styledPath, "utf8");
+	await writeFile(join(outputDirectory, "styled.stories.tsx"), saved);
+	assert.equal(
+		saved,
+		styledSource
+			.replace("bg-white p-2", "bg-accent p-6")
+			.replace('className="font-bold"', 'className="font-bold bg-[#123456]"'),
+		"the saved className keeps the other classes in place and adds the arbitrary value",
+	);
+	log("saved classNames", saved.match(/className="[^"]*"/g));
+
+	await page.click("[data-testid=mock-edit-toggle]");
+	await frame.waitForFunction(
+		() =>
+			document.querySelector("[data-mock-editor-overlay]") === null &&
+			document.querySelector("style[data-mock-editor-classes]") === null,
+		{ timeout: 30_000 },
+	);
+	await waitForStyle(
+		frame,
+		"section.card",
+		{ "background-color": "rgb(245, 158, 11)", "padding-top": "24px" },
+		"the saved story renders the tokens through the project's Tailwind build",
+	);
+	await waitForStyle(
+		frame,
+		"button.button",
+		{ "background-color": "rgb(18, 52, 86)" },
+		"the saved story renders the arbitrary value",
+	);
+	assert.deepEqual(await sheetsWithRule(frame, ".bg-accent"), ["project"]);
+	await page.screenshot({ path: join(outputDirectory, "16-style-done.png") });
+}
+
 async function main() {
 	assert.ok(
 		existsSync(chromePath),
@@ -800,6 +989,7 @@ async function main() {
 	await writeFile(entryPath, entrySource);
 	await writeFile(mockPath, original);
 	await rm(duplicatePath, { force: true });
+	await rm(styledPath, { force: true });
 	const server = await startStorybook();
 	const browser = await puppeteer.launch({
 		executablePath: chromePath,
@@ -813,6 +1003,7 @@ async function main() {
 		const dialogs = answerDialogs(page);
 		await run(page, dialogs);
 		await runBoard(page, dialogs);
+		await runStyles(page);
 		assert.deepEqual(errors, [], "the page threw");
 		console.log(`e2e passed; screenshots in ${outputDirectory}`);
 	} finally {
@@ -820,6 +1011,7 @@ async function main() {
 		stopStorybook(server);
 		await rm(mockDirectory, { recursive: true, force: true });
 		await rm(duplicatePath, { force: true });
+		await rm(styledPath, { force: true });
 		await rm(entryDirectory, { recursive: true, force: true });
 	}
 }
