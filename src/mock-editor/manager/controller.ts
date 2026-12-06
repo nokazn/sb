@@ -4,6 +4,8 @@ import {
 	canvasCommandEvent,
 	canvasReadyEvent,
 	canvasStateEvent,
+	type OpenStoryRequest,
+	openStoryEvent,
 } from "../canvas-protocol.ts";
 import type { NodeId, ProjectPath } from "../model.ts";
 import {
@@ -31,12 +33,16 @@ export type CatalogState =
 export type ManagerState = {
 	readonly catalog: CatalogState;
 	readonly editor: EditorState;
+	/** A story to show once Storybook's index has it, such as a mock just created. */
+	readonly pendingOpen: OpenStoryRequest | null;
 };
 
 type ManagerAction =
 	| EditorAction
 	| { readonly type: "catalogLoaded"; readonly catalog: Catalog }
-	| { readonly type: "catalogFailed"; readonly message: string };
+	| { readonly type: "catalogFailed"; readonly message: string }
+	| { readonly type: "requestOpen"; readonly request: OpenStoryRequest }
+	| { readonly type: "openHandled" };
 
 function managerReducer(
 	state: ManagerState,
@@ -49,6 +55,10 @@ function managerReducer(
 			return state.catalog.kind === "loaded"
 				? state
 				: { ...state, catalog: { kind: "failed", message: action.message } };
+		case "requestOpen":
+			return { ...state, pendingOpen: action.request };
+		case "openHandled":
+			return state.pendingOpen ? { ...state, pendingOpen: null } : state;
 		default: {
 			const editor = editorReducer(state.editor, action);
 			return editor === state.editor ? state : { ...state, editor };
@@ -75,6 +85,7 @@ export function createController(channel: Channel) {
 	let state: ManagerState = {
 		catalog: { kind: "loading" },
 		editor: closedEditor,
+		pendingOpen: null,
 	};
 	const listeners = new Set<() => void>();
 
@@ -206,6 +217,12 @@ export function createController(channel: Channel) {
 	channel.on(canvasCommandEvent, (json: string) =>
 		runCommand(JSON.parse(json) as CanvasCommand),
 	);
+	channel.on(openStoryEvent, (json: string) =>
+		dispatch({
+			type: "requestOpen",
+			request: JSON.parse(json) as OpenStoryRequest,
+		}),
+	);
 	void loadCatalog();
 
 	return {
@@ -215,6 +232,9 @@ export function createController(channel: Channel) {
 			return () => listeners.delete(listener);
 		},
 		dispatch: (action: EditorAction) => dispatch(action),
+		requestOpen: (request: OpenStoryRequest) =>
+			dispatch({ type: "requestOpen", request }),
+		openHandled: () => dispatch({ type: "openHandled" }),
 		open,
 		close: () => dispatch({ type: "close" }),
 		save,

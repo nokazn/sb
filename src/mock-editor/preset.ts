@@ -1,7 +1,7 @@
 import { matchesGlob } from "node:path";
 import { fileURLToPath } from "node:url";
 import { getService } from "storybook/internal/core-server";
-import type { Options } from "storybook/internal/types";
+import type { Options, StoriesEntry } from "storybook/internal/types";
 import type { InlineConfig, Plugin } from "vite";
 import type { Channel } from "./protocol.ts";
 import { formatWithBiome } from "./server/format.ts";
@@ -52,6 +52,12 @@ const entry = (path: string) => fileURLToPath(new URL(path, import.meta.url));
 export const managerEntries = (entries: string[] = []) => [
 	...entries,
 	entry("./manager/register.tsx"),
+];
+
+/** The board, one story that shows every mock as a frame. */
+export const stories = (entries: StoriesEntry[] = []) => [
+	...entries,
+	entry("./preview/board.stories.tsx"),
 ];
 
 export const previewAnnotations = (entries: string[] = []) => [

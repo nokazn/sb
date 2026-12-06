@@ -35,7 +35,14 @@ const Message = ({ children }: { children: ReactNode }) => (
 
 export function EditorPanel({ controller }: { controller: Controller }) {
 	const { storyId } = useStorybookState();
-	const { catalog, editor } = useControllerState(controller);
+	const { catalog, editor, pendingOpen } = useControllerState(controller);
+	if (pendingOpen)
+		return (
+			<Message>
+				Waiting for Storybook to list {pendingOpen.exportName} in{" "}
+				{pendingOpen.importPath}…
+			</Message>
+		);
 	if (catalog.kind === "failed")
 		return (
 			<Message>

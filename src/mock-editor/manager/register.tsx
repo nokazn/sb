@@ -3,12 +3,20 @@ import { useCallback, useEffect } from "react";
 import { AddonPanel, ToggleButton } from "storybook/internal/components";
 import {
 	addons,
+	type HashEntry,
+	type StoryEntry as IndexStoryEntry,
 	types,
 	useGlobals,
+	useParameter,
 	useStorybookApi,
 	useStorybookState,
 } from "storybook/manager-api";
-import { editGlobal } from "../canvas-protocol.ts";
+import {
+	type EditorParameter,
+	editGlobal,
+	editorParameter,
+	type OpenStoryRequest,
+} from "../canvas-protocol.ts";
 import { isWritablePath } from "../protocol.ts";
 import { type EditorState, isDirty } from "../session.ts";
 import {
@@ -25,17 +33,27 @@ const discardQuestion = "Discard the unsaved changes?";
 const hasUnsavedEdits = (editor: EditorState) =>
 	editor.phase === "editing" && isDirty(editor.session);
 
+const isRequestedStory =
+	(request: OpenStoryRequest) =>
+	(entry: HashEntry): entry is IndexStoryEntry =>
+		entry.type === "story" &&
+		entry.subtype === "story" &&
+		entry.importPath === request.importPath &&
+		entry.exportName === request.exportName;
+
 /**
  * The toolbar button. The edit global it toggles is what the Preview decorator reads; this
  * component keeps the Manager's session in step with that global and with the current story.
  * Unsaved edits are dropped only by this button, after asking. Leaving the story keeps them, and
- * coming back to it resumes editing.
+ * coming back to it resumes editing. A story the Preview asks for, such as a frame on the board,
+ * is shown once Storybook's index has it.
  */
 function EditButton({ controller }: { controller: Controller }) {
 	const api = useStorybookApi();
-	const { storyId } = useStorybookState();
+	const { storyId, index } = useStorybookState();
 	const [globals, updateGlobals] = useGlobals();
-	const { catalog, editor } = useControllerState(controller);
+	const { disable } = useParameter<EditorParameter>(editorParameter, {});
+	const { catalog, editor, pendingOpen } = useControllerState(controller);
 	const entry = api.getCurrentStoryData();
 	const importPath = entry?.type === "story" ? entry.importPath : undefined;
 	const exportName = entry?.type === "story" ? entry.exportName : undefined;
@@ -61,7 +79,52 @@ function EditButton({ controller }: { controller: Controller }) {
 
 	const unsaved = hasUnsavedEdits(editor);
 
+	/** Open `story` in the editor, after asking to drop the unsaved edits of another story. */
+	const beginEditing = useCallback(
+		(story: StoryEntry) => {
+			if (
+				hasUnsavedEdits(controller.getState().editor) &&
+				!window.confirm(discardQuestion)
+			)
+				return;
+			startEditing(story);
+			updateGlobals({ [editGlobal]: true });
+		},
+		[controller, startEditing, updateGlobals],
+	);
+
 	useEffect(() => {
+		if (!pendingOpen) return;
+		const target = Object.values(index ?? {}).find(
+			isRequestedStory(pendingOpen),
+		);
+		if (!target) return;
+		if (target.id !== storyId) {
+			api.selectStory(target.id);
+			return;
+		}
+		controller.openHandled();
+		if (!pendingOpen.edit) return;
+		if (openStoryId === storyId) updateGlobals({ [editGlobal]: true });
+		else
+			beginEditing({
+				storyId,
+				importPath: target.importPath,
+				exportName: target.exportName,
+			});
+	}, [
+		pendingOpen,
+		index,
+		storyId,
+		openStoryId,
+		api,
+		controller,
+		beginEditing,
+		updateGlobals,
+	]);
+
+	useEffect(() => {
+		if (pendingOpen) return;
 		const turnOff = () => updateGlobals({ [editGlobal]: false });
 		if (!on) {
 			if (unsaved) {
@@ -78,6 +141,7 @@ function EditButton({ controller }: { controller: Controller }) {
 			startEditing({ storyId, importPath, exportName });
 		else turnOff();
 	}, [
+		pendingOpen,
 		startEditing,
 		on,
 		catalog.kind,
@@ -92,7 +156,7 @@ function EditButton({ controller }: { controller: Controller }) {
 		updateGlobals,
 	]);
 
-	if (!writable || !importPath || !exportName) return null;
+	if (disable || !writable || !importPath || !exportName) return null;
 	const story: StoryEntry = { storyId, importPath, exportName };
 	return (
 		<ToggleButton
@@ -100,14 +164,13 @@ function EditButton({ controller }: { controller: Controller }) {
 			ariaLabel={false}
 			data-testid="mock-edit-toggle"
 			onClick={() => {
-				if (unsaved && !window.confirm(discardQuestion)) return;
-				if (on) {
-					controller.dispatch({ type: "discard" });
-					updateGlobals({ [editGlobal]: false });
+				if (!on) {
+					beginEditing(story);
 					return;
 				}
-				startEditing(story);
-				updateGlobals({ [editGlobal]: true });
+				if (unsaved && !window.confirm(discardQuestion)) return;
+				controller.dispatch({ type: "discard" });
+				updateGlobals({ [editGlobal]: false });
 			}}
 		>
 			{on ? "Done" : "Edit mock"}

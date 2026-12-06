@@ -2,10 +2,28 @@
  * Messages between the Manager, which owns the editing session, and the canvas in the Preview,
  * which renders it and reports gestures. Payloads are JSON strings, like the server's.
  */
-import type { ElementNode, NodeId } from "./model.ts";
+import type { ElementNode, NodeId, ProjectPath } from "./model.ts";
 
 /** The global the toolbar button sets while a story is open in the editor. */
 export const editGlobal = "mockEdit";
+
+/** The story parameter that configures the editor for a story. */
+export const editorParameter = "mockEditor";
+
+export type EditorParameter = {
+	/** Hide the toolbar button, as on the board. */
+	readonly disable?: boolean;
+};
+
+/** The Preview asks the Manager to show a story, once Storybook's index has it. */
+export const openStoryEvent = "mock-editor/open-story";
+
+export type OpenStoryRequest = {
+	readonly importPath: ProjectPath;
+	readonly exportName: string;
+	/** Open the story in the editor too. */
+	readonly edit: boolean;
+};
 
 export const canvasStateEvent = "mock-editor/canvas-state";
 export const canvasReadyEvent = "mock-editor/canvas-ready";

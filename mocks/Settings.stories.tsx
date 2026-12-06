@@ -17,6 +17,7 @@ const meta = {
 export default meta;
 
 export const Default: StoryObj = {
+	parameters: { board: { position: { x: 960, y: 0 } } },
 	render: () => (
 		<Stack direction="vertical" gap={12}>
 			<Card title="Profile">
