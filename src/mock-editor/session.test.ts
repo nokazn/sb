@@ -11,6 +11,7 @@ import {
 	type EditorAction,
 	type EditorState,
 	editorReducer,
+	fileToSave,
 	isDirty,
 	type Session,
 } from "./session.ts";
@@ -36,13 +37,17 @@ const stack = (offset: number, children: readonly Node[]): ElementNode => ({
 	children,
 });
 
-const fileOf = (hash: string, root: ElementNode): MockFile => ({
+const fileOf = (
+	hash: string,
+	root: ElementNode,
+	position = { x: 0, y: 0 },
+): MockFile => ({
 	path: "./mocks/Login.stories.tsx",
 	hash,
 	stories: [
 		{
 			exportName: "Default",
-			board: { position: { x: 0, y: 0 } },
+			board: { position },
 			root,
 			readonlyStatements: [],
 		},
@@ -300,5 +305,70 @@ describe("editorReducer", () => {
 		expect(session.status).toEqual({ kind: "conflict" });
 		expect(labels(session.root)).toEqual(["Next", "Forgot password"]);
 		expect(session.file).toBe(loaded);
+	});
+
+	it("rebases a save onto a file that changed elsewhere, keeping the edits, the selection and the history", () => {
+		const beforeSave = run(
+			setLabel(200, "Next"),
+			{ type: "select", id: offsetNodeId(300) },
+			{ type: "saveStarted", storyId },
+		);
+		const moved = fileOf(
+			"moved",
+			stack(140, [button(240, "Continue"), button(340, "Forgot password")]),
+			{ x: 80, y: 40 },
+		);
+		const rebased = editorReducer(
+			{ phase: "editing", session: beforeSave },
+			{ type: "rebase", storyId, file: moved },
+		);
+		if (rebased.phase !== "editing") throw new Error("not editing");
+		expect(rebased.session.status).toEqual({ kind: "saving" });
+		expect(rebased.session.selection).toBe(offsetNodeId(340));
+		expect(fileToSave(rebased.session)).toEqual(
+			fileOf(
+				"moved",
+				stack(140, [button(240, "Next"), button(340, "Forgot password")]),
+				{ x: 80, y: 40 },
+			),
+		);
+
+		const saved = editorReducer(rebased, {
+			type: "saved",
+			storyId,
+			file: fileOf(
+				"saved",
+				stack(150, [button(250, "Next"), button(350, "Forgot password")]),
+				{ x: 80, y: 40 },
+			),
+		});
+		if (saved.phase !== "editing") throw new Error("not editing");
+		expect(saved.session.status).toEqual({ kind: "idle" });
+		expect(isDirty(saved.session)).toBe(false);
+		expect(saved.session.selection).toBe(offsetNodeId(350));
+		const undone = editorReducer(saved, { type: "undo" });
+		if (undone.phase !== "editing") throw new Error("not editing");
+		expect(undone.session.root).toEqual(
+			stack(150, [button(250, "Continue"), button(350, "Forgot password")]),
+		);
+	});
+
+	it("reports a conflict and keeps the edits when the edited story itself changed on disk", () => {
+		const beforeSave = run(setLabel(200, "Next"), {
+			type: "saveStarted",
+			storyId,
+		});
+		const changed = fileOf(
+			"changed",
+			stack(100, [button(200, "Sign in"), button(300, "Forgot password")]),
+		);
+		const rebased = editorReducer(
+			{ phase: "editing", session: beforeSave },
+			{ type: "rebase", storyId, file: changed },
+		);
+		if (rebased.phase !== "editing") throw new Error("not editing");
+		expect(rebased.session.status).toEqual({ kind: "conflict" });
+		expect(rebased.session.file).toBe(loaded);
+		expect(labels(rebased.session.root)).toEqual(["Next", "Forgot password"]);
 	});
 });

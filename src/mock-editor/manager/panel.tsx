@@ -86,7 +86,7 @@ function statusText(session: Session): string {
 		case "saving":
 			return "Saving…";
 		case "conflict":
-			return "The file changed on disk since it was opened. Reload it to keep editing.";
+			return "This story changed on disk since it was opened. Reload it to keep editing.";
 		case "failed":
 			return `Save failed: ${session.status.message}`;
 		case "idle":

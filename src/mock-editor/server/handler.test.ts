@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 import { moveFrame } from "../board.ts";
+import { createController } from "../manager/controller.ts";
 import type { MockFile } from "../model.ts";
 import {
 	type Channel,
@@ -586,5 +587,71 @@ describe("creating a mock", () => {
 		expect(existsSync(join(projectRoot, "mocks/Stolen.stories.tsx"))).toBe(
 			false,
 		);
+	});
+});
+
+describe("saving from the editor", () => {
+	const loginStory = {
+		storyId: "mocks-login--default",
+		importPath: "./mocks/Login.stories.tsx",
+		exportName: "Default",
+	};
+
+	async function editContinueLabel() {
+		const controller = createController(channel);
+		await controller.open(loginStory);
+		const { editor } = controller.getState();
+		if (editor.phase !== "editing")
+			throw new Error(`editor is ${editor.phase}`);
+		const [button] = editor.session.root.children;
+		if (!button) throw new Error("Login has no button");
+		controller.dispatch({
+			type: "setProp",
+			id: button.id,
+			name: "label",
+			value: "Next",
+			typing: false,
+		});
+		return controller;
+	}
+
+	const statusOf = (controller: ReturnType<typeof createController>) => {
+		const { editor } = controller.getState();
+		return editor.phase === "editing" ? editor.session.status : editor.phase;
+	};
+
+	it("saves on top of a board move made after the mock was opened", async () => {
+		const controller = await editContinueLabel();
+		const { file } = await call(channel, "readMock", {
+			path: loginStory.importPath,
+		});
+		await call(channel, "moveStory", {
+			path: file.path,
+			exportName: "Default",
+			position: { x: 300, y: 20 },
+			hash: file.hash,
+		});
+		await controller.save();
+		expect(statusOf(controller)).toEqual({ kind: "idle" });
+		expect(await readDisk("mocks/Login.stories.tsx")).toBe(
+			login
+				.replace("Continue", "Next")
+				.replace(
+					"\t),\n};",
+					"\t),\n\tparameters: { board: { position: { x: 300, y: 20 } } },\n};",
+				),
+		);
+	});
+
+	it("reports a conflict and writes nothing when the edited story changed on disk", async () => {
+		const controller = await editContinueLabel();
+		const changedOnDisk = login.replace("Continue", "Proceed");
+		await writeFile(
+			join(projectRoot, "mocks/Login.stories.tsx"),
+			changedOnDisk,
+		);
+		await controller.save();
+		expect(statusOf(controller)).toEqual({ kind: "conflict" });
+		expect(await readDisk("mocks/Login.stories.tsx")).toBe(changedOnDisk);
 	});
 });

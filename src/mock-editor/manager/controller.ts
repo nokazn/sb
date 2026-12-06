@@ -5,8 +5,13 @@ import {
 	canvasReadyEvent,
 	canvasStateEvent,
 } from "../canvas-protocol.ts";
-import type { NodeId } from "../model.ts";
-import { type Catalog, type Channel, call } from "../protocol.ts";
+import type { NodeId, ProjectPath } from "../model.ts";
+import {
+	type Catalog,
+	type Channel,
+	call,
+	type WriteMockResult,
+} from "../protocol.ts";
 import {
 	closedEditor,
 	type EditorAction,
@@ -14,6 +19,7 @@ import {
 	editorReducer,
 	fileToSave,
 	insertionPoint,
+	type Session,
 } from "../session.ts";
 import { elementFromCatalog, isContainer } from "../tree.ts";
 
@@ -116,15 +122,35 @@ export function createController(channel: Channel) {
 		}
 	};
 
+	const write = (session: Session) =>
+		call(channel, "writeMock", { file: fileToSave(session) });
+
+	/** After a conflict: take the file on disk as the base when the reducer can, and write once more. */
+	const rebaseAndWrite = async (
+		storyId: string,
+		path: ProjectPath,
+	): Promise<WriteMockResult> => {
+		const { file } = await call(channel, "readMock", { path });
+		dispatch({ type: "rebase", storyId, file });
+		const { editor } = state;
+		return editor.phase === "editing" &&
+			editor.session.storyId === storyId &&
+			editor.session.status.kind === "saving"
+			? write(editor.session)
+			: { kind: "conflict" };
+	};
+
 	const save = async () => {
 		if (state.editor.phase !== "editing") return;
 		const { session } = state.editor;
 		const { storyId } = session;
 		dispatch({ type: "saveStarted", storyId });
 		try {
-			const result = await call(channel, "writeMock", {
-				file: fileToSave(session),
-			});
+			const first = await write(session);
+			const result =
+				first.kind === "saved"
+					? first
+					: await rebaseAndWrite(storyId, session.file.path);
 			dispatch(
 				result.kind === "saved"
 					? { type: "saved", storyId, file: result.file }

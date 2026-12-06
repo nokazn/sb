@@ -104,6 +104,12 @@ export type EditorAction =
 			readonly storyId: string;
 			readonly file: MockFile;
 	  }
+	| {
+			/** The file as it is on disk after a save conflicted. */
+			readonly type: "rebase";
+			readonly storyId: string;
+			readonly file: MockFile;
+	  }
 	| { readonly type: "saveConflicted"; readonly storyId: string }
 	| {
 			readonly type: "saveFailed";
@@ -199,6 +205,8 @@ function sessionReducer(session: Session, action: EditorAction): Session {
 			return saving ? session : { ...session, status: { kind: "saving" } };
 		case "saved":
 			return saved(session, action.file);
+		case "rebase":
+			return rebased(session, action.file);
 		case "saveConflicted":
 			return { ...session, status: { kind: "conflict" } };
 		case "saveFailed":
@@ -365,6 +373,54 @@ function saved(session: Session, file: MockFile): Session {
 		selection: session.selection ? (ids.get(session.selection) ?? null) : null,
 	};
 }
+
+/**
+ * Take a file that changed on disk as the new base when the edited story is as it was in the loaded
+ * file, so that a board move or an edit of another story does not block the save. The ids move to
+ * the new file's offsets, and the edits, the selection and both histories follow them. When the
+ * edited story itself changed, the save is a conflict.
+ */
+function rebased(session: Session, file: MockFile): Session {
+	const before = storyOf(session.file, session.exportName);
+	const after = storyOf(file, session.exportName);
+	const ids =
+		before && after && contentOf(before) === contentOf(after)
+			? matchNodeIds(before.root, after.root)
+			: undefined;
+	if (!ids) return { ...session, status: { kind: "conflict" } };
+	const rebase = (root: ElementNode) => remap(root, (id) => ids.get(id) ?? id);
+	return {
+		...session,
+		file,
+		root: rebase(session.root),
+		undo: session.undo.map(rebase),
+		redo: session.redo.map(rebase),
+		selection: session.selection
+			? (ids.get(session.selection) ?? session.selection)
+			: null,
+		typing: null,
+	};
+}
+
+/** The story as code without its ids, which index into one version of the file, or its board position. */
+const contentOf = (story: MockStory) =>
+	JSON.stringify([story.readonlyStatements, shapeOf(story.root)]);
+
+const shapeOf = (node: Node): unknown => {
+	switch (node.kind) {
+		case "element":
+			return [
+				node.component,
+				node.importPath,
+				node.props,
+				node.children.map(shapeOf),
+			];
+		case "text":
+			return ["text", node.value];
+		case "opaque":
+			return ["opaque", node.source];
+	}
+};
 
 function remap<T extends Node>(node: T, idOf: (id: NodeId) => NodeId): T {
 	const id = idOf(node.id);
