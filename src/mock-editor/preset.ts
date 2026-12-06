@@ -54,7 +54,6 @@ export const managerEntries = (entries: string[] = []) => [
 	entry("./manager/register.tsx"),
 ];
 
-/** The board, one story that shows every mock as a frame. */
 export const stories = (entries: StoriesEntry[] = []) => [
 	...entries,
 	entry("./preview/board.stories.tsx"),

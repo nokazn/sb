@@ -140,7 +140,6 @@ export function matchNodeIds(
 	return visit(before, after) ? pairs : undefined;
 }
 
-/** Whether the component takes elements as children. */
 export const isContainer = (component: CatalogComponent | undefined) =>
 	component?.props.some(
 		(prop) => prop.name === "children" && prop.type.kind === "node",

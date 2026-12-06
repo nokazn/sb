@@ -1,4 +1,3 @@
-/** The board's layout of frames, shared by the board in the Preview and the server that places new mocks. */
 import type { Position } from "./model.ts";
 import {
 	type Channel,

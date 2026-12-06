@@ -772,7 +772,6 @@ function addImports(csf: CsfFile, file: MockFile, options: CsfOptions) {
 	}
 }
 
-/** The story a new mock file holds. */
 export const newMockExportName = "Default";
 
 export type NewMock = {
