@@ -1,4 +1,5 @@
 import type { Decorator, Preview } from "@storybook/react-vite";
+import "../src/styles.css";
 
 const themes = {
 	light: { background: "#ffffff", color: "#0f172a" },

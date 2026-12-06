@@ -1,5 +1,6 @@
 import { fileURLToPath } from "node:url";
 import type { StorybookConfig } from "@storybook/react-vite";
+import tailwindcss from "@tailwindcss/vite";
 import type { MockEditorOptions } from "../src/mock-editor/preset.ts";
 
 const mockEditor: MockEditorOptions = {
@@ -18,6 +19,10 @@ const config: StorybookConfig = {
 			options: mockEditor,
 		},
 	],
+	viteFinal: (viteConfig) => ({
+		...viteConfig,
+		plugins: [...(viteConfig.plugins ?? []), tailwindcss()],
+	}),
 };
 
 export default config;

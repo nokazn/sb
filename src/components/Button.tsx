@@ -1,14 +1,12 @@
-const backgrounds = {
-	primary: "#2563eb",
-	secondary: "#64748b",
-	danger: "#dc2626",
-} as const;
+import { joinClassNames } from "./class-names.ts";
 
 export type ButtonProps = {
 	label: string;
-	variant?: keyof typeof backgrounds;
+	variant?: "primary" | "secondary" | "danger";
 	disabled?: boolean;
 	onClick?: () => void;
+	/** Tailwind classes that override the button's own look. */
+	className?: string;
 };
 
 export function Button({
@@ -16,21 +14,14 @@ export function Button({
 	variant = "primary",
 	disabled = false,
 	onClick,
+	className,
 }: ButtonProps) {
 	return (
 		<button
 			type="button"
-			className={`button button-${variant}`}
+			className={joinClassNames("button", `button-${variant}`, className)}
 			disabled={disabled}
 			onClick={onClick}
-			style={{
-				background: backgrounds[variant],
-				color: "white",
-				border: 0,
-				borderRadius: 6,
-				padding: "6px 12px",
-				opacity: disabled ? 0.5 : 1,
-			}}
 		>
 			{label}
 		</button>

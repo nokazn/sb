@@ -1,25 +1,25 @@
 import type { ReactNode } from "react";
+import { joinClassNames } from "./class-names.ts";
 
 export type CardProps = {
 	title: string;
 	elevated?: boolean;
 	children?: ReactNode;
+	/** Tailwind classes that override the card's own look. */
+	className?: string;
 };
 
-export function Card({ title, elevated = false, children }: CardProps) {
+export function Card({
+	title,
+	elevated = false,
+	children,
+	className,
+}: CardProps) {
 	return (
 		<section
-			className="card"
-			style={{
-				border: "1px solid #cbd5e1",
-				borderRadius: 8,
-				padding: 12,
-				boxShadow: elevated ? "0 2px 8px #0003" : "none",
-			}}
+			className={joinClassNames("card", elevated && "card-elevated", className)}
 		>
-			<h3 className="card-title" style={{ margin: "0 0 8px" }}>
-				{title}
-			</h3>
+			<h3 className="card-title">{title}</h3>
 			{children}
 		</section>
 	);

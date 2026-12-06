@@ -1,16 +1,15 @@
-const fontSizes = { sm: 12, md: 14, lg: 20 } as const;
+import { joinClassNames } from "./class-names.ts";
 
 export type TextProps = {
 	children: string;
-	size?: keyof typeof fontSizes;
+	size?: "sm" | "md" | "lg";
+	/** Tailwind classes that override the text's own look. */
+	className?: string;
 };
 
-export function Text({ children, size = "md" }: TextProps) {
+export function Text({ children, size = "md", className }: TextProps) {
 	return (
-		<p
-			className={`text text-${size}`}
-			style={{ margin: 0, fontSize: fontSizes[size] }}
-		>
+		<p className={joinClassNames("text", `text-size-${size}`, className)}>
 			{children}
 		</p>
 	);

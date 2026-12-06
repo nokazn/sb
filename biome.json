@@ -4,5 +4,6 @@
 	"files": { "includes": ["**", "!**/storybook-static"] },
 	"formatter": { "enabled": true },
 	"linter": { "enabled": true, "rules": { "preset": "recommended" } },
+	"css": { "parser": { "tailwindDirectives": true } },
 	"assist": { "actions": { "source": { "organizeImports": "on" } } }
 }
