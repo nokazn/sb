@@ -110,12 +110,12 @@ function EditButton({ controller }: { controller: Controller }) {
 		[controller, startEditing, updateGlobals],
 	);
 
+	const target = pendingOpen
+		? Object.values(index ?? {}).find(isRequestedStory(pendingOpen))
+		: undefined;
+
 	useEffect(() => {
-		if (!pendingOpen) return;
-		const target = Object.values(index ?? {}).find(
-			isRequestedStory(pendingOpen),
-		);
-		if (!target) return;
+		if (!pendingOpen || !target) return;
 		if (target.id !== storyId) {
 			api.selectStory(target.id);
 			return;
@@ -131,7 +131,7 @@ function EditButton({ controller }: { controller: Controller }) {
 			});
 	}, [
 		pendingOpen,
-		index,
+		target,
 		storyId,
 		openStoryId,
 		api,
@@ -141,7 +141,7 @@ function EditButton({ controller }: { controller: Controller }) {
 	]);
 
 	useEffect(() => {
-		if (pendingOpen) return;
+		if (target) return;
 		const turnOff = () => updateGlobals({ [editGlobal]: false });
 		if (!on) {
 			if (unsaved) {
@@ -158,7 +158,7 @@ function EditButton({ controller }: { controller: Controller }) {
 			startEditing({ storyId, importPath, exportName });
 		else turnOff();
 	}, [
-		pendingOpen,
+		target,
 		startEditing,
 		on,
 		catalog.kind,
