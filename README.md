@@ -14,12 +14,12 @@ pnpm install
 pnpm storybook        # http://localhost:6006
 ```
 
-| Command           | What it does                                                                                                                                                                                   |
-| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `pnpm typecheck`  | Type-checks the project with `tsc`.                                                                                                                                                            |
-| `pnpm lint`       | Runs `biome check`. `pnpm format` applies its fixes.                                                                                                                                           |
-| `pnpm test`       | Runs the Vitest suites: CSF round trips, the preset channel, the session reducer.                                                                                                              |
-| `pnpm verify:e2e` | Starts `storybook dev` on port 6206 and drives headless Chrome through a full edit. Screenshots and the saved diff go to `e2e-output/`. Set `CHROME_PATH` if Chrome is not in `/Applications`. |
+| Command           | What it does                                                                                                                                                                                                                               |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `pnpm typecheck`  | Type-checks the project with `tsc`.                                                                                                                                                                                                        |
+| `pnpm lint`       | Runs `biome check`. `pnpm format` applies its fixes.                                                                                                                                                                                       |
+| `pnpm test`       | Runs the Vitest suites: CSF round trips, the preset channel, the session reducer, and saving from the editor.                                                                                                                              |
+| `pnpm verify:e2e` | Starts `storybook dev` on port 6206 and drives headless Chrome through a full edit, the board, and copying a story into a mock. Screenshots and the saved diff go to `e2e-output/`. Set `CHROME_PATH` if Chrome is not in `/Applications`. |
 
 ## Edit a mock
 
@@ -36,7 +36,26 @@ pnpm storybook        # http://localhost:6006
 
 Switching to another story keeps unsaved changes. Open the story again and editing resumes where you left it. Reloading the page with unsaved changes asks first.
 
-To start a new mock, add a story file under `mocks/` whose `render` returns JSX built from the components in `src/components/`.
+A save goes through when the file changed on disk in other places since you opened it, such as a frame moved on the board or another story edited by hand or by an LLM agent. The editor reads the file again and saves your edits on top of it. Only a change to the story you are editing stops the save; the panel then offers **Reload from file**.
+
+## The board
+
+Open **Mocks Board** at the top of the sidebar. It shows every story under the writable directories as a frame at its `parameters.board.position`. Each frame renders its story in its own preview, so the story's decorators and the toolbar globals, such as the theme, apply.
+
+- Drag a frame to move it. The board writes the new position into the story's `parameters.board.position`.
+- Drag the background to pan, and hold <kbd>⌘</kbd> or <kbd>Ctrl</kbd> while you turn the wheel to zoom. Neither is saved.
+- Click a frame's title to go to its story, or **Edit** to open it in the editor. A story the editor cannot open has **Edit** turned off, and its tooltip says why.
+- Type a PascalCase name, pick the root container, and press **New mock** to create `mocks/<Name>.stories.tsx` right of the rightmost frame. The editor opens it.
+
+## Start a mock from an existing story
+
+On a story outside the writable directories, such as `Components/Button`, the toolbar shows **Duplicate as mock**. It asks for a PascalCase name, writes `mocks/<Name>.stories.tsx` with the title `Mocks/<Name>`, and opens the copy in the editor. The original file is only read.
+
+- An args-only story becomes one element with the story's and the meta's literal args.
+- A story whose `render` is all in the editable subset is copied as it is.
+- Any other story cannot be copied: the button is off, and the panel says why. That covers a `render` with hook calls or expression props, because the copy would refer to names the new file does not declare.
+
+To start a mock by hand instead, add a story file under `mocks/` whose `render` returns JSX built from the components in `src/components/`.
 
 ## Configure it
 
@@ -51,14 +70,17 @@ The palette lists the components that Storybook's docgen found in those modules.
 
 ## How it works
 
-- **Server** (`src/mock-editor/server/`): `readMock` turns a CSF file into an editing tree, and `writeMock` splices only the changed parts back in. A save without edits leaves the file byte for byte the same, and a changed prop changes one line. Each save carries the hash of the file it was read from. When the file changed on disk since then, the save returns a conflict and writes nothing.
-- **Manager** (`src/mock-editor/manager/`): one reducer in `session.ts` holds the loaded file, the current tree, the undo and redo stacks, the selection, and the save status.
+- **Server** (`src/mock-editor/server/`): `readMock` turns a CSF file into an editing tree, and `writeMock` splices only the changed parts back in. A save without edits leaves the file byte for byte the same, and a changed prop changes one line. Each save carries the hash of the file it was read from. When the file changed on disk since then, the save returns a conflict and writes nothing. `moveStory` writes one story's board position under the same hash check, `createMock` writes a new mock file and never overwrites one, and `checkMockSource` tells whether a story can be copied.
+- **Manager** (`src/mock-editor/manager/`): one reducer in `session.ts` holds the loaded file, the current tree, the undo and redo stacks, the selection, and the save status. After a conflict, it takes the file on disk as the new base when the edited story is unchanged there, and moves the ids of the tree, the selection, and both histories to the new file.
+- **Board** (`src/mock-editor/preview/board.tsx`): the preset adds one story, `Mocks Board`, that lists the writable stories from Storybook's `index.json` and reads their positions through the preset. A move with a stale hash reads the file again and tries once more. Navigation goes to the Manager over the channel, which waits for the story to appear in Storybook's index before it selects it.
 - **Preview** (`src/mock-editor/preview/`): a decorator renders the tree with the real components in place of the story's own render. It loads a module from the `components` globs only when the tree places one of its components, so other modules there, such as an app's entry module, never run on the canvas. Story, meta, and project decorators still apply. An overlay finds each node's DOM through React's fiber tree, so the editor adds no wrapper elements.
 
 ## Limits
 
-- The editor opens a story only when its `render` is an inline function that returns a component element. An args-only story or a `render` that returns a fragment shows the reason in the panel.
+- The editor opens a story only when its `render` is an inline function that returns a component element. An args-only story or a `render` that returns a fragment shows the reason in the panel. To edit an args-only story in `mocks/`, duplicate a story instead.
 - It edits elements whose tag is a named import from a component module, props with string, number, or boolean literals, and text children. Other code stays read-only and keeps its source: hook calls, expression props such as `onClick={...}`, expression children, and elements of other modules. You can move or delete read-only nodes, and the canvas shows read-only children as code chips.
 - New imports follow the file's relative imports: `../src/components/Text.tsx` when they carry an extension, `../src/components/Text` when they do not or when there are none. A save removes the import of a component module that the edit left unused, and leaves other imports alone. Saved files go through Biome only.
-- Board placement, Tailwind tokens, and generating components with an LLM are not built yet.
+- Frames have one fixed size, 440 × 340 at zoom 1, whatever their story renders. The board draws no arrows between screens.
+- A mock copied from an args-only story has that story's component as its root. When that component takes no children, nothing can be placed beside it.
+- Tailwind tokens and generating components with an LLM are not built yet.
 - The editor relies on Storybook internals: `core/docgen`, `experimental_serverChannel`, and the decorator context's `originalStoryFn`. It also reads React's fiber tree. It was built and checked against Storybook 11.0.0-rc.1, React 19.3, and headless Chrome. Firefox and Safari are unchecked.
