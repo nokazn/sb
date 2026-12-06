@@ -156,6 +156,15 @@ function mockSource(value: unknown): MockSource {
 					fields.exportName,
 					"params.source.exportName",
 				),
+				...(fields.container === undefined
+					? {}
+					: {
+							container: matching(
+								identifier,
+								fields.container,
+								"params.source.container",
+							),
+						}),
 			};
 		default:
 			return fail("params.source.kind is unknown");

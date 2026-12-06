@@ -2,8 +2,9 @@ import { existsSync } from "node:fs";
 import { glob, readFile, realpath, writeFile } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import { nextBoardPosition } from "../board.ts";
-import type { MockFile, Position, ProjectPath } from "../model.ts";
+import type { ElementNode, MockFile, Position, ProjectPath } from "../model.ts";
 import {
+	type CatalogComponent,
 	type Channel,
 	isStoryPath,
 	isWritablePath,
@@ -126,7 +127,10 @@ export function createHandlers(options: HandlerOptions): Handlers {
 		return { kind: "saved", ...read(formatted, path) };
 	};
 
-	const readSource = async (source: MockSource): Promise<MockSourceRead> => {
+	const readSource = async (
+		source: MockSource,
+		components: readonly CatalogComponent[],
+	): Promise<MockSourceRead> => {
 		if (source.kind === "story")
 			return readMockSource(
 				await readFile(await locateReadable(source.path), "utf8"),
@@ -134,9 +138,7 @@ export function createHandlers(options: HandlerOptions): Handlers {
 				source.exportName,
 				csfOptions,
 			);
-		const component = (await loadCatalog()).find(
-			({ name }) => name === source.component,
-		);
+		const component = componentNamed(components, source.component);
 		if (!component)
 			return {
 				kind: "unsupported",
@@ -211,8 +213,16 @@ export function createHandlers(options: HandlerOptions): Handlers {
 		},
 
 		checkMockSource: async ({ source }) => {
-			const result = await readSource(source);
-			return result.kind === "supported" ? { kind: "supported" } : result;
+			const components = await loadCatalog();
+			const result = await readSource(source, components);
+			return result.kind === "supported"
+				? {
+						kind: "supported",
+						containerRequired: !isContainer(
+							componentNamed(components, result.root.component),
+						),
+					}
+				: result;
 		},
 
 		createMock: async ({ name, source }) => {
@@ -225,20 +235,26 @@ export function createHandlers(options: HandlerOptions): Handlers {
 				`${name}.stories.tsx`,
 			);
 			if (existsSync(location)) throw new Error(`${path} already exists`);
-			const copied = await readSource(source);
+			const components = await loadCatalog();
+			const copied = await readSource(source, components);
 			if (copied.kind === "unsupported") throw new Error(copied.reason);
+			const root = mockRoot(
+				copied.root,
+				source.kind === "story" ? source.container : undefined,
+				components,
+			);
 			const code = createMockSource(
 				{
 					path,
 					name,
-					root: copied.root,
+					root,
 					position: nextBoardPosition(await boardPositions()),
 					typesModule: options.storyTypesModule,
 				},
 				csfOptions,
 			);
 			const [story] = read(code, path).file.stories;
-			if (!story || !matchNodeIds(copied.root, story.root))
+			if (!story || !matchNodeIds(root, story.root))
 				throw new Error(
 					`${path}: the new code does not read back as the copied tree, so nothing was created`,
 				);
@@ -248,6 +264,34 @@ export function createHandlers(options: HandlerOptions): Handlers {
 			return { path, exportName: newMockExportName };
 		},
 	};
+}
+
+const componentNamed = (
+	components: readonly CatalogComponent[],
+	name: string,
+) => components.find((component) => component.name === name);
+
+/** The root of a new mock: the copy itself when it is a container, or `container` holding the copy. */
+function mockRoot(
+	copied: ElementNode,
+	container: string | undefined,
+	components: readonly CatalogComponent[],
+): ElementNode {
+	if (isContainer(componentNamed(components, copied.component))) {
+		if (container !== undefined)
+			throw new Error(
+				`${copied.component} already takes elements as children, so the copy takes no container`,
+			);
+		return copied;
+	}
+	if (container === undefined)
+		throw new Error(
+			`${copied.component} does not take elements as children, so the copy needs a container`,
+		);
+	const wrapper = componentNamed(components, container);
+	if (!wrapper || !isContainer(wrapper))
+		throw new Error(`${container} is not a container in the catalog`);
+	return { ...elementFromCatalog(wrapper, "root"), children: [copied] };
 }
 
 /** Refuse to save code that would read back as another tree than the one the editor shows. */

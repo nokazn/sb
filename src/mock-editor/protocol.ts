@@ -63,10 +63,19 @@ export type MockSource =
 			readonly kind: "story";
 			readonly path: ProjectPath;
 			readonly exportName: string;
+			/**
+			 * The catalog container that becomes the root, with the copy as its only child. Required
+			 * when the copy's root is not a container, and refused when it is one.
+			 */
+			readonly container?: string;
 	  };
 
 export type MockSourceCheck =
-	| { readonly kind: "supported" }
+	| {
+			readonly kind: "supported";
+			/** Whether creating the mock needs a container to wrap the copy in. */
+			readonly containerRequired: boolean;
+	  }
 	| { readonly kind: "unsupported"; readonly reason: string };
 
 export type CreateMockParams = {

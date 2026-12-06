@@ -463,20 +463,34 @@ describe("creating a mock", () => {
 		expect(file.stories[0]?.root).toMatchObject({ component: "Card" });
 	});
 
-	it("copies the one element of an args-only story with its literal args", async () => {
+	const danger = {
+		kind: "story",
+		path: "./src/components/Button.stories.tsx",
+		exportName: "Danger",
+	} as const;
+
+	it("wraps the one element of an args-only story, with its literal args, in the picked container", async () => {
+		await expect(
+			call(channel, "checkMockSource", { source: danger }),
+		).resolves.toEqual({ kind: "supported", containerRequired: true });
 		await call(channel, "createMock", {
 			name: "DeleteButton",
-			source: {
-				kind: "story",
-				path: "./src/components/Button.stories.tsx",
-				exportName: "Danger",
-			},
+			source: { ...danger, container: "Stack" },
 		});
 		expect(await readDisk("mocks/DeleteButton.stories.tsx")).toBe(
 			created(
 				"DeleteButton",
-				'import { Button } from "../src/components/Button";',
-				'<Button label="Delete" variant="danger" disabled />',
+				[
+					'import { Button } from "../src/components/Button";',
+					'import { Stack } from "../src/components/Stack";',
+				].join("\n"),
+				[
+					"(",
+					"\t\t<Stack>",
+					'\t\t\t<Button label="Delete" variant="danger" disabled />',
+					"\t\t</Stack>",
+					"\t)",
+				].join("\n"),
 			),
 		);
 		expect(await readDisk("src/components/Button.stories.tsx")).toBe(
@@ -484,15 +498,54 @@ describe("creating a mock", () => {
 		);
 	});
 
-	it("copies the render of a story whose JSX is all in the editable subset", async () => {
-		await call(channel, "createMock", {
-			name: "LoginCopy",
-			source: {
-				kind: "story",
-				path: "./mocks/Login.stories.tsx",
-				exportName: "Default",
-			},
-		});
+	it("refuses to copy a story whose root is no container without a container, and creates nothing", async () => {
+		await expect(
+			call(channel, "createMock", { name: "DeleteButton", source: danger }),
+		).rejects.toThrow(
+			"Button does not take elements as children, so the copy needs a container",
+		);
+		expect(
+			existsSync(join(projectRoot, "mocks/DeleteButton.stories.tsx")),
+		).toBe(false);
+	});
+
+	it.each([
+		["Button", "Button is not a container in the catalog"],
+		["Missing", "Missing is not a container in the catalog"],
+		["Stack Card", "params.source.container is not allowed: Stack Card"],
+	])(
+		"refuses %s as the container, and creates nothing",
+		async (container, reason) => {
+			await expect(
+				call(channel, "createMock", {
+					name: "DeleteButton",
+					source: { ...danger, container },
+				}),
+			).rejects.toThrow(reason);
+			expect(
+				existsSync(join(projectRoot, "mocks/DeleteButton.stories.tsx")),
+			).toBe(false);
+		},
+	);
+
+	it("copies the render of a story whose root is a container, as the root and without a wrapper", async () => {
+		const source = {
+			kind: "story",
+			path: "./mocks/Login.stories.tsx",
+			exportName: "Default",
+		} as const;
+		await expect(call(channel, "checkMockSource", { source })).resolves.toEqual(
+			{ kind: "supported", containerRequired: false },
+		);
+		await expect(
+			call(channel, "createMock", {
+				name: "LoginCopy",
+				source: { ...source, container: "Card" },
+			}),
+		).rejects.toThrow(
+			"Stack already takes elements as children, so the copy takes no container",
+		);
+		await call(channel, "createMock", { name: "LoginCopy", source });
 		expect(await readDisk("mocks/LoginCopy.stories.tsx")).toBe(
 			created(
 				"LoginCopy",
@@ -527,7 +580,7 @@ describe("creating a mock", () => {
 			call(channel, "checkMockSource", {
 				source: { ...source, exportName: "Danger" },
 			}),
-		).resolves.toEqual({ kind: "supported" });
+		).resolves.toEqual({ kind: "supported", containerRequired: true });
 		await expect(
 			call(channel, "createMock", { name: "Counter", source }),
 		).rejects.toThrow(reason);
