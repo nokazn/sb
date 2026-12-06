@@ -8,6 +8,7 @@ import type {
 	ProjectPath,
 	UnsupportedStory,
 } from "./model.ts";
+import type { Tokens } from "./style.ts";
 
 export type PropType =
 	| { readonly kind: "string" }
@@ -34,6 +35,11 @@ export type Catalog = {
 	readonly components: readonly CatalogComponent[];
 	/** Directories, relative to the project root, whose stories the editor may write. */
 	readonly writableDirectories: readonly string[];
+	/**
+	 * The tokens of the project's Tailwind theme, or null when the preset names no theme and a
+	 * `className` is edited as a plain string.
+	 */
+	readonly tokens: Tokens | null;
 };
 
 export type ReadMockResult = {
@@ -99,6 +105,11 @@ export type Methods = {
 		result: MockSourceCheck;
 	};
 	createMock: { params: CreateMockParams; result: CreateMockResult };
+	/** The CSS the project's Tailwind generates for classes, each without whitespace. */
+	classCss: {
+		params: { classes: readonly string[] };
+		result: { css: string };
+	};
 };
 
 /** A mock's name: a PascalCase identifier, used for its file name and its title. */

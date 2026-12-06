@@ -30,6 +30,7 @@ import {
 	writePosition,
 } from "./csf.ts";
 import { parseRequest } from "./parse.ts";
+import type { Tailwind } from "./tailwind.ts";
 
 export type HandlerOptions = {
 	readonly projectRoot: string;
@@ -41,6 +42,8 @@ export type HandlerOptions = {
 	readonly format: (source: string, path: ProjectPath) => Promise<string>;
 	/** The module new mocks import the `Meta` and `StoryObj` types from. */
 	readonly storyTypesModule: string;
+	/** The project's Tailwind, when the preset names its theme. */
+	readonly tailwind: Tailwind | undefined;
 };
 
 /** The extensions an import without one may resolve to, in the order TypeScript tries them. */
@@ -190,6 +193,7 @@ export function createHandlers(options: HandlerOptions): Handlers {
 		catalog: async () => ({
 			components: await loadCatalog(),
 			writableDirectories: options.writableDirectories,
+			tokens: options.tailwind ? await options.tailwind.tokens() : null,
 		}),
 
 		readMock: async ({ path }) =>
@@ -262,6 +266,14 @@ export function createHandlers(options: HandlerOptions): Handlers {
 				flag: "wx",
 			});
 			return { path, exportName: newMockExportName };
+		},
+
+		classCss: async ({ classes }) => {
+			if (!options.tailwind)
+				throw new Error(
+					"no Tailwind theme is configured: set the tailwind option of the mock editor preset",
+				);
+			return { css: await options.tailwind.classCss(classes) };
 		},
 	};
 }
@@ -346,5 +358,7 @@ function dispatch(
 			return handlers.checkMockSource(request.params);
 		case "createMock":
 			return handlers.createMock(request.params);
+		case "classCss":
+			return handlers.classCss(request.params);
 	}
 }

@@ -74,6 +74,17 @@ export function parseRequest(message: unknown): Request {
 				},
 			};
 		}
+		case "classCss":
+			return {
+				id: requestId,
+				method,
+				params: {
+					classes: list(record(parsed, "params").classes, "params.classes").map(
+						(className, index) =>
+							matching(classToken, className, `params.classes[${index}]`),
+					),
+				},
+			};
 		default:
 			return fail(`unknown method ${String(method)}`);
 	}
@@ -115,6 +126,7 @@ const matching = (pattern: RegExp, value: unknown, at: string): string => {
 const identifier = /^[A-Za-z_$][\w$]*$/;
 const attributeName = /^[A-Za-z_$][\w$-]*$/;
 const moduleSpecifier = /^[^\s"'`\\]+$/;
+const classToken = /^\S+$/;
 
 function mockFile(value: unknown): MockFile {
 	const file = record(value, "file");

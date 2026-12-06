@@ -9,6 +9,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { beforeEach, describe, expect, it } from "vitest";
 import { moveFrame } from "../board.ts";
 import { createController } from "../manager/controller.ts";
@@ -24,6 +25,12 @@ import {
 import { insertNode } from "../tree.ts";
 import { formatWithBiome } from "./format.ts";
 import { createHandlers, serveChannel } from "./handler.ts";
+import { projectTailwind, type Tailwind } from "./tailwind.ts";
+
+const sbTailwind = projectTailwind(
+	fileURLToPath(new URL("../../..", import.meta.url)),
+	"src/styles.css",
+);
 
 const login = `import type { Meta, StoryObj } from "@storybook/react-vite";
 import { Button } from "../src/components/Button.tsx";
@@ -108,13 +115,18 @@ beforeEach(async () => {
 		join(projectRoot, "outside/Escape.stories.tsx"),
 		join(projectRoot, "mocks/Escape.stories.tsx"),
 	);
+	channel = await serve(sbTailwind);
+});
+
+/** A channel the preset serves for the project under test, with `tailwind` as its Tailwind. */
+async function serve(tailwind: Tailwind | undefined): Promise<Channel> {
 	const docgen = await readFile(
 		new URL("./fixtures/docgen.json", import.meta.url),
 		"utf8",
 	);
-	channel = createChannel();
+	const served = createChannel();
 	serveChannel(
-		channel,
+		served,
 		createHandlers({
 			projectRoot,
 			writableDirectories: ["mocks"],
@@ -125,9 +137,11 @@ beforeEach(async () => {
 				JSON.parse(docgen.replaceAll("<root>", projectRoot)),
 			format: (source, path) => formatWithBiome(source, path, projectRoot),
 			storyTypesModule: "@storybook/react-vite",
+			tailwind,
 		}),
 	);
-});
+	return served;
+}
 
 const readDisk = (path: string) => readFile(join(projectRoot, path), "utf8");
 
@@ -706,5 +720,34 @@ describe("saving from the editor", () => {
 		await controller.save();
 		expect(statusOf(controller)).toEqual({ kind: "conflict" });
 		expect(await readDisk("mocks/Login.stories.tsx")).toBe(changedOnDisk);
+	});
+});
+
+describe("Tailwind over the channel", () => {
+	it("answers the catalog with the theme's tokens and compiles classes to CSS", async () => {
+		const catalog = await call(channel, "catalog", {});
+		expect(catalog.tokens?.color).toContainEqual({
+			name: "accent",
+			value: "#f59e0b",
+		});
+		const { css } = await call(channel, "classCss", {
+			classes: ["bg-accent", "md:p-6"],
+		});
+		expect(css).toContain(".bg-accent");
+		expect(css).toContain(".md\\:p-6");
+	});
+
+	it("refuses a class with whitespace in it", async () => {
+		await expect(
+			call(channel, "classCss", { classes: ["bg-accent p-6"] }),
+		).rejects.toThrow("params.classes[0] is not allowed");
+	});
+
+	it("answers no tokens and compiles no classes without a theme", async () => {
+		const withoutTheme = await serve(undefined);
+		expect((await call(withoutTheme, "catalog", {})).tokens).toBeNull();
+		await expect(
+			call(withoutTheme, "classCss", { classes: ["bg-accent"] }),
+		).rejects.toThrow("no Tailwind theme is configured");
 	});
 });

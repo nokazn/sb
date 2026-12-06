@@ -6,6 +6,7 @@ import type { InlineConfig, Plugin } from "vite";
 import type { Channel } from "./protocol.ts";
 import { formatWithBiome } from "./server/format.ts";
 import { createHandlers, serveChannel } from "./server/handler.ts";
+import { projectTailwind } from "./server/tailwind.ts";
 
 export type MockEditorOptions = {
 	/** Directories, relative to the project root, whose stories the editor may write. */
@@ -15,6 +16,12 @@ export type MockEditorOptions = {
 	 * glob that starts with `!` excludes modules, such as tests. Story files are always excluded.
 	 */
 	readonly components: readonly string[];
+	/**
+	 * The file, relative to the project root, that Tailwind reads the theme from: the CSS entry for
+	 * Tailwind 4, the config file for Tailwind 3. Without it, the editor offers no tokens and edits a
+	 * `className` as a plain string.
+	 */
+	readonly tailwind?: string;
 };
 
 type Settings = MockEditorOptions & {
@@ -115,6 +122,10 @@ export const experimental_serverChannel = async (
 			format: (source, path) => formatWithBiome(source, path, projectRoot),
 			storyTypesModule:
 				typeof framework === "string" ? framework : framework.name,
+			tailwind:
+				options.tailwind === undefined
+					? undefined
+					: projectTailwind(projectRoot, options.tailwind),
 		}),
 	);
 	return channel;
