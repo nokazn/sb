@@ -209,15 +209,24 @@ export function createController(channel: Channel) {
 		dispatch({ type: "sourceChecked", storyId, check });
 	};
 
-	/** Copy a story into a new mock and open the mock in the editor. Answers why it failed, if it did. */
+	/**
+	 * Copy a story into a new mock, inside `container` when one is given, and open the mock in the
+	 * editor. Answers why it failed, if it did.
+	 */
 	const duplicate = async (
 		name: string,
 		{ importPath, exportName }: StoryEntry,
+		container: string | undefined,
 	): Promise<string | undefined> => {
 		try {
 			const created = await call(channel, "createMock", {
 				name,
-				source: { kind: "story", path: importPath, exportName },
+				source: {
+					kind: "story",
+					path: importPath,
+					exportName,
+					...(container === undefined ? {} : { container }),
+				},
 			});
 			dispatch({
 				type: "requestOpen",

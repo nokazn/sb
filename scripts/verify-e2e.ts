@@ -267,19 +267,13 @@ type Dialogs = {
 	readonly messages: string[];
 	/** Accept confirmations instead of dismissing them. */
 	accepts: boolean;
-	/** The answer to a prompt. */
-	answer: string;
 };
 
 function answerDialogs(page: Page): Dialogs {
-	const dialogs: Dialogs = { messages: [], accepts: false, answer: "" };
+	const dialogs: Dialogs = { messages: [], accepts: false };
 	page.on("dialog", (dialog) => {
 		dialogs.messages.push(dialog.message());
-		void (dialog.type() === "prompt"
-			? dialog.accept(dialogs.answer)
-			: dialogs.accepts
-				? dialog.accept()
-				: dialog.dismiss());
+		void (dialogs.accepts ? dialog.accept() : dialog.dismiss());
 	});
 	return dialogs;
 }
@@ -643,11 +637,23 @@ async function runBoard(page: Page, dialogs: Dialogs) {
 		`${baseUrl}/?path=/story/components-button--danger&globals=theme:dark`,
 		{ waitUntil: "domcontentloaded" },
 	);
-	await page.waitForSelector("[data-testid=mock-duplicate]:not([disabled])", {
-		timeout: 60_000,
-	});
-	dialogs.answer = duplicateName;
+	await page.waitForSelector(
+		"[data-testid=mock-duplicate]:not([aria-disabled=true])",
+		{
+			timeout: 60_000,
+		},
+	);
 	await page.click("[data-testid=mock-duplicate]");
+	await page.waitForSelector("[data-testid=mock-duplicate-name]", {
+		timeout: 30_000,
+	});
+	await page.click("[data-testid=mock-duplicate-name]", { count: 3 });
+	await page.keyboard.type(duplicateName);
+	await page.select("[data-testid=mock-duplicate-container]", "Stack");
+	await page.screenshot({
+		path: join(outputDirectory, "9-duplicate-form.png"),
+	});
+	await page.click("[data-testid=mock-duplicate-create]");
 	await page.waitForFunction(
 		(id) => location.search.includes(`/story/${id}`),
 		{ timeout: 60_000 },
@@ -658,12 +664,19 @@ async function runBoard(page: Page, dialogs: Dialogs) {
 		timeout: 60_000,
 	});
 	await waitForPanelText(page, "mock-status", "Saved");
-	assert.deepEqual(dialogs.messages.splice(0), [
-		"Name of the new mock, in PascalCase",
-	]);
-	log("duplicating an args-only story opens the new mock in the editor");
+	assert.deepEqual(dialogs.messages, [], "duplicating asked a question");
+	const duplicateLayout = (items: readonly string[]): Layout => ({
+		rows: [{ direction: "column", items: [...items] }],
+		theme: "dark",
+		metaDecorator: false,
+	});
+	await expectLayout(
+		frame,
+		duplicateLayout(["button:Delete:button-danger"]),
+		"duplicating an args-only story opens the copy inside the picked Stack",
+	);
 	await page.screenshot({
-		path: join(outputDirectory, "9-duplicate-editing.png"),
+		path: join(outputDirectory, "10-duplicate-editing.png"),
 	});
 	const deleteBox = await boxOfButton(page, frame, "Delete");
 	await page.mouse.click(center(deleteBox).x, center(deleteBox).y);
@@ -671,6 +684,12 @@ async function runBoard(page: Page, dialogs: Dialogs) {
 	await page.click("input[data-prop=label]", { count: 3 });
 	await page.keyboard.type("Remove");
 	await page.click("[data-testid=mock-status]");
+	await page.click("[data-palette=Text]");
+	await expectLayout(
+		frame,
+		duplicateLayout(["button:Remove:button-danger", text]),
+		"a Text placed beside the copied Button",
+	);
 	await page.click("[data-testid=mock-save]");
 	await waitForPanelText(page, "mock-status", "Saved");
 	const rightmost = Object.values({ ...sampleFrames, [storyId]: moved }).reduce(
@@ -681,13 +700,20 @@ async function runBoard(page: Page, dialogs: Dialogs) {
 		[
 			'import type { Meta, StoryObj } from "@storybook/react-vite";',
 			'import { Button } from "../src/components/Button";',
+			'import { Stack } from "../src/components/Stack";',
+			'import { Text } from "../src/components/Text";',
 			"",
 			`const meta = { title: "Mocks/${duplicateName}" } satisfies Meta;`,
 			"export default meta;",
 			"",
 			"export const Default: StoryObj = {",
 			`\tparameters: { board: { position: { x: ${rightmost.x + 480}, y: ${rightmost.y} } } },`,
-			'\trender: () => <Button label="Remove" variant="danger" disabled />,',
+			"\trender: () => (",
+			"\t\t<Stack>",
+			'\t\t\t<Button label="Remove" variant="danger" disabled />',
+			"\t\t\t<Text>Text</Text>",
+			"\t\t</Stack>",
+			"\t),",
 			"};",
 			"",
 		].join("\n"),
@@ -698,9 +724,11 @@ async function runBoard(page: Page, dialogs: Dialogs) {
 		buttonStories,
 		"duplicating changed the original story",
 	);
-	log("the duplicated mock is edited and saved; the original is unchanged");
+	log(
+		"the duplicated mock, with a Text beside the Button, is saved; the original is unchanged",
+	);
 	await page.screenshot({
-		path: join(outputDirectory, "10-duplicate-saved.png"),
+		path: join(outputDirectory, "11-duplicate-saved.png"),
 	});
 
 	await page.click(`[data-item-id="${boardStoryId}"]`);
@@ -735,7 +763,7 @@ async function runBoard(page: Page, dialogs: Dialogs) {
 	await waitForPosition(mockPath, movedAgain);
 	log("the board moves a mock with unsaved edits", movedAgain);
 	await page.screenshot({
-		path: join(outputDirectory, "11-board-move-while-editing.png"),
+		path: join(outputDirectory, "12-board-move-while-editing.png"),
 	});
 	await frame.click(`[data-board-frame="${storyId}"] [data-board-edit]`);
 	await frame.waitForSelector("[data-mock-editor-overlay]", {
@@ -757,7 +785,7 @@ async function runBoard(page: Page, dialogs: Dialogs) {
 	assert.deepEqual(dialogs.messages, [], "the board flow asked a question");
 	log("the save after the board move keeps both changes without a conflict");
 	await page.screenshot({
-		path: join(outputDirectory, "12-saved-after-move.png"),
+		path: join(outputDirectory, "13-saved-after-move.png"),
 	});
 }
 

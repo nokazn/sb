@@ -49,10 +49,11 @@ Open **Mocks Board** at the top of the sidebar. It shows every story under the w
 
 ## Start a mock from an existing story
 
-On a story outside the writable directories, such as `Components/Button`, the toolbar shows **Duplicate as mock**. It asks for a PascalCase name, writes `mocks/<Name>.stories.tsx` with the title `Mocks/<Name>`, and opens the copy in the editor. The original file is only read.
+On a story outside the writable directories, such as `Components/Button`, the toolbar shows **Duplicate as mock**. Press it, type a PascalCase name, and press **Create mock**. It writes `mocks/<Name>.stories.tsx` with the title `Mocks/<Name>` and opens the copy in the editor. The original file is only read.
 
 - An args-only story becomes one element with the story's and the meta's literal args.
 - A story whose `render` is all in the editable subset is copied as it is.
+- When the copy's root takes no elements as children, as a `Button` does, the form also asks for a container from the catalog, such as `Stack`. The container becomes the root and holds the copy as its only child, so you can place other components beside it. A root that is already a container stays the root, and the form does not ask.
 - Any other story cannot be copied: the button is off, and the panel says why. That covers a `render` with hook calls or expression props, because the copy would refer to names the new file does not declare.
 
 To start a mock by hand instead, add a story file under `mocks/` whose `render` returns JSX built from the components in `src/components/`.
@@ -70,7 +71,7 @@ The palette lists the components that Storybook's docgen found in those modules.
 
 ## How it works
 
-- **Server** (`src/mock-editor/server/`): `readMock` turns a CSF file into an editing tree, and `writeMock` splices only the changed parts back in. A save without edits leaves the file byte for byte the same, and a changed prop changes one line. Each save carries the hash of the file it was read from. When the file changed on disk since then, the save returns a conflict and writes nothing. `moveStory` writes one story's board position under the same hash check, `createMock` writes a new mock file and never overwrites one, and `checkMockSource` tells whether a story can be copied.
+- **Server** (`src/mock-editor/server/`): `readMock` turns a CSF file into an editing tree, and `writeMock` splices only the changed parts back in. A save without edits leaves the file byte for byte the same, and a changed prop changes one line. Each save carries the hash of the file it was read from. When the file changed on disk since then, the save returns a conflict and writes nothing. `moveStory` writes one story's board position under the same hash check, `createMock` writes a new mock file and never overwrites one, and `checkMockSource` tells whether a story can be copied and whether the copy needs a container. `createMock` refuses a copy whose root takes no elements unless it names a container from the catalog.
 - **Manager** (`src/mock-editor/manager/`): one reducer in `session.ts` holds the loaded file, the current tree, the undo and redo stacks, the selection, and the save status. After a conflict, it takes the file on disk as the new base when the edited story is unchanged there, and moves the ids of the tree, the selection, and both histories to the new file.
 - **Board** (`src/mock-editor/preview/board.tsx`): the preset adds one story, `Mocks Board`, that lists the writable stories from Storybook's `index.json` and reads their positions through the preset. A move with a stale hash reads the file again and tries once more. Navigation goes to the Manager over the channel, which waits for the story to appear in Storybook's index before it selects it.
 - **Preview** (`src/mock-editor/preview/`): a decorator renders the tree with the real components in place of the story's own render. It loads a module from the `components` globs only when the tree places one of its components, so other modules there, such as an app's entry module, never run on the canvas. Story, meta, and project decorators still apply. An overlay finds each node's DOM through React's fiber tree, so the editor adds no wrapper elements.
@@ -81,6 +82,5 @@ The palette lists the components that Storybook's docgen found in those modules.
 - It edits elements whose tag is a named import from a component module, props with string, number, or boolean literals, and text children. Other code stays read-only and keeps its source: hook calls, expression props such as `onClick={...}`, expression children, and elements of other modules. You can move or delete read-only nodes, and the canvas shows read-only children as code chips.
 - New imports follow the file's relative imports: `../src/components/Text.tsx` when they carry an extension, `../src/components/Text` when they do not or when there are none. A save removes the import of a component module that the edit left unused, and leaves other imports alone. Saved files go through Biome only.
 - Frames have one fixed size, 440 × 340 at zoom 1, whatever their story renders. The board draws no arrows between screens.
-- A mock copied from an args-only story has that story's component as its root. When that component takes no children, nothing can be placed beside it.
 - Tailwind tokens and generating components with an LLM are not built yet.
 - The editor relies on Storybook internals: `core/docgen`, `experimental_serverChannel`, and the decorator context's `originalStoryFn`. It also reads React's fiber tree. It was built and checked against Storybook 11.0.0-rc.1, React 19.3, and headless Chrome. Firefox and Safari are unchecked.

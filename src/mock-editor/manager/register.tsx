@@ -1,8 +1,9 @@
 /** @jsxRuntime automatic */
-import { useCallback, useEffect } from "react";
+import { type FormEvent, useCallback, useEffect, useState } from "react";
 import {
 	AddonPanel,
 	Button,
+	PopoverProvider,
 	ToggleButton,
 } from "storybook/internal/components";
 import {
@@ -21,8 +22,13 @@ import {
 	editorParameter,
 	type OpenStoryRequest,
 } from "../canvas-protocol.ts";
-import { isWritablePath, mockNamePattern } from "../protocol.ts";
+import {
+	type CatalogComponent,
+	isWritablePath,
+	mockNamePattern,
+} from "../protocol.ts";
 import { type EditorState, isDirty } from "../session.ts";
+import { isContainer } from "../tree.ts";
 import {
 	type Controller,
 	createController,
@@ -40,6 +46,85 @@ const hasUnsavedEdits = (editor: EditorState) =>
 /** A name for a copy of a story: the last part of its title and its export, such as `ButtonDanger`. */
 const suggestedName = (title: string, exportName: string) =>
 	`${title.split("/").at(-1) ?? ""}${exportName}`.replace(/[^A-Za-z0-9]/g, "");
+
+function DuplicateForm({
+	suggested,
+	containers,
+	onDuplicate,
+	onDone,
+}: {
+	suggested: string;
+	/** The catalog's containers, or null when the copy keeps its own root. */
+	containers: readonly CatalogComponent[] | null;
+	/** Answers why the mock was not created, if it was not. */
+	onDuplicate: (
+		name: string,
+		container: string | undefined,
+	) => Promise<string | undefined>;
+	onDone: () => void;
+}) {
+	const [name, setName] = useState(suggested);
+	const [container, setContainer] = useState(containers?.[0]?.name);
+	const [message, setMessage] = useState<string | null>(null);
+	const [creating, setCreating] = useState(false);
+
+	const submit = async (event: FormEvent) => {
+		event.preventDefault();
+		if (!mockNamePattern.test(name)) {
+			setMessage(
+				`${name || "The name"} is not a PascalCase name, such as CheckoutPage.`,
+			);
+			return;
+		}
+		setCreating(true);
+		const failure = await onDuplicate(name, container);
+		setCreating(false);
+		if (failure) setMessage(`The mock was not created: ${failure}`);
+		else onDone();
+	};
+
+	return (
+		<form
+			style={{ display: "grid", gap: 8, padding: 12, fontSize: 12 }}
+			onSubmit={(event) => void submit(event)}
+		>
+			<input
+				aria-label="New mock name"
+				data-testid="mock-duplicate-name"
+				value={name}
+				onChange={(event) => setName(event.target.value)}
+			/>
+			{containers && (
+				<label style={{ display: "grid", gap: 4 }}>
+					Container that holds the copy
+					<select
+						data-testid="mock-duplicate-container"
+						value={container ?? ""}
+						onChange={(event) => setContainer(event.target.value)}
+					>
+						{containers.map(({ name: containerName }) => (
+							<option key={containerName} value={containerName}>
+								{containerName}
+							</option>
+						))}
+					</select>
+				</label>
+			)}
+			<button
+				type="submit"
+				data-testid="mock-duplicate-create"
+				disabled={creating || (containers !== null && !container)}
+			>
+				Create mock
+			</button>
+			{message && (
+				<span role="status" style={{ color: "#b91c1c", maxWidth: 260 }}>
+					{message}
+				</span>
+			)}
+		</form>
+	);
+}
 
 const isRequestedStory =
 	(request: OpenStoryRequest) =>
@@ -79,6 +164,7 @@ function EditButton({ controller }: { controller: Controller }) {
 		exportName !== undefined &&
 		!writable;
 	const on = globals[editGlobal] === true;
+	const [duplicateFormOpen, setDuplicateFormOpen] = useState(false);
 	const startEditing = useCallback(
 		(story: StoryEntry) => {
 			void controller.open(story);
@@ -189,35 +275,43 @@ function EditButton({ controller }: { controller: Controller }) {
 	const story: StoryEntry = { storyId, importPath, exportName };
 	if (copyable) {
 		const check = sourceCheck?.storyId === storyId ? sourceCheck.check : null;
+		const supported = check?.kind === "supported" ? check : null;
 		return (
-			<Button
-				ariaLabel={false}
-				data-testid="mock-duplicate"
-				disabled={check?.kind !== "supported"}
-				tooltip={
-					check?.kind === "unsupported"
-						? `This story cannot be copied into a mock: ${check.reason}`
-						: "Copy this story into a new mock and edit the copy"
+			<PopoverProvider
+				ariaLabel="Duplicate as mock"
+				placement="bottom-end"
+				visible={duplicateFormOpen && supported !== null}
+				onVisibleChange={setDuplicateFormOpen}
+				popover={
+					supported && (
+						<DuplicateForm
+							suggested={suggestedName(entry?.title ?? "", exportName)}
+							containers={
+								supported.containerRequired
+									? catalog.catalog.components.filter(isContainer)
+									: null
+							}
+							onDuplicate={(name, container) =>
+								controller.duplicate(name, story, container)
+							}
+							onDone={() => setDuplicateFormOpen(false)}
+						/>
+					)
 				}
-				onClick={() => {
-					const name = window.prompt(
-						"Name of the new mock, in PascalCase",
-						suggestedName(entry?.title ?? "", exportName),
-					);
-					if (name === null) return;
-					if (!mockNamePattern.test(name)) {
-						window.alert(
-							`${name} is not a PascalCase name, such as CheckoutPage.`,
-						);
-						return;
-					}
-					void controller.duplicate(name, story).then((failure) => {
-						if (failure) window.alert(`The mock was not created: ${failure}`);
-					});
-				}}
 			>
-				Duplicate as mock
-			</Button>
+				<Button
+					ariaLabel={false}
+					data-testid="mock-duplicate"
+					disabled={!supported}
+					tooltip={
+						check?.kind === "unsupported"
+							? `This story cannot be copied into a mock: ${check.reason}`
+							: "Copy this story into a new mock and edit the copy"
+					}
+				>
+					Duplicate as mock
+				</Button>
+			</PopoverProvider>
 		);
 	}
 	if (!writable) return null;
