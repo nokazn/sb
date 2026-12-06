@@ -1,7 +1,9 @@
 /**
  * End-to-end check of on-canvas editing: starts `storybook dev`, drives headless Chrome through
  * edit, palette drop, prop edits, typing, move, undo, redo and save, then checks the saved CSF and
- * the rendered story. Screenshots and the saved diff go to e2e-output/.
+ * the rendered story. Then the board: frames at their saved places, a frame move that survives a
+ * reload, copying a component story into a mock, and a save after the board moved the edited mock.
+ * Screenshots and the saved diff go to e2e-output/.
  */
 import assert from "node:assert/strict";
 import { type ChildProcess, spawn } from "node:child_process";
@@ -15,6 +17,13 @@ const projectRoot = join(import.meta.dirname, "..");
 const outputDirectory = join(projectRoot, "e2e-output");
 const mockDirectory = join(projectRoot, "mocks/__e2e__");
 const mockPath = join(mockDirectory, "Checkout.stories.tsx");
+/** The mock the e2e copies from `Components/Button` `Danger`. */
+const duplicateName = "E2EDuplicate";
+const duplicatePath = join(projectRoot, `mocks/${duplicateName}.stories.tsx`);
+const buttonStoriesPath = join(
+	projectRoot,
+	"src/components/Button.stories.tsx",
+);
 /** A module inside the components globs that no story uses, like an app's entry module. */
 const entryDirectory = join(projectRoot, "src/components/__e2e__");
 const entryPath = join(entryDirectory, "main.tsx");
@@ -24,6 +33,8 @@ const port = Number(process.env.E2E_PORT ?? 6206);
 const baseUrl = `http://localhost:${port}`;
 const storyId = "mocks-e2e-checkout--default";
 const otherStoryId = "mocks-e2e-checkout--other";
+const boardStoryId = "mocks-board--mocks-board";
+const duplicateStoryId = "mocks-e2eduplicate--default";
 const chromePath =
 	process.env.CHROME_PATH ??
 	"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
@@ -46,6 +57,7 @@ const meta = {
 export default meta;
 
 export const Default: StoryObj = {
+	parameters: { board: { position: { x: 0, y: 400 } } },
 	render: () => (
 		<Stack direction="vertical" gap={12}>
 			<Card title="Checkout">
@@ -60,6 +72,7 @@ export const Default: StoryObj = {
 };
 
 export const Other: StoryObj = {
+	parameters: { board: { position: { x: 480, y: 400 } } },
 	render: () => <Button label="Other" variant="primary" />,
 };
 `;
@@ -250,13 +263,28 @@ const cancel = "button:Cancel:button-secondary";
 const help = "button:Help:button-secondary";
 const text = "p:Text";
 
-async function run(page: Page) {
-	const dialogs: string[] = [];
-	let acceptsDialog = false;
+type Dialogs = {
+	readonly messages: string[];
+	/** Accept confirmations instead of dismissing them. */
+	accepts: boolean;
+	/** The answer to a prompt. */
+	answer: string;
+};
+
+function answerDialogs(page: Page): Dialogs {
+	const dialogs: Dialogs = { messages: [], accepts: false, answer: "" };
 	page.on("dialog", (dialog) => {
-		dialogs.push(dialog.message());
-		void (acceptsDialog ? dialog.accept() : dialog.dismiss());
+		dialogs.messages.push(dialog.message());
+		void (dialog.type() === "prompt"
+			? dialog.accept(dialogs.answer)
+			: dialogs.accepts
+				? dialog.accept()
+				: dialog.dismiss());
 	});
+	return dialogs;
+}
+
+async function run(page: Page, dialogs: Dialogs) {
 	await page.goto(`${baseUrl}/?path=/story/${storyId}&globals=theme:dark`, {
 		waitUntil: "domcontentloaded",
 	});
@@ -328,7 +356,7 @@ async function run(page: Page) {
 			document.querySelector("button.button")?.textContent === "Other",
 		{ timeout: 30_000 },
 	);
-	assert.deepEqual(dialogs, [], "switching stories asked a question");
+	assert.deepEqual(dialogs.messages, [], "switching stories asked a question");
 	log("another story renders normally and keeps the unsaved edits aside");
 	await page.click(`[data-item-id="${storyId}"]`);
 	await frame.waitForSelector("[data-mock-editor-overlay]", {
@@ -345,7 +373,7 @@ async function run(page: Page) {
 	assert.equal(await panelText(page, "mock-status"), "Unsaved changes");
 	await page.click("[data-testid=mock-edit-toggle]");
 	assert.deepEqual(
-		dialogs.splice(0),
+		dialogs.messages.splice(0),
 		["Discard the unsaved changes?"],
 		"done with unsaved edits does not ask",
 	);
@@ -452,9 +480,11 @@ async function run(page: Page) {
 
 	await page.click("[data-testid=mock-undo]");
 	await waitForPanelText(page, "mock-status", "Unsaved changes");
-	acceptsDialog = true;
+	dialogs.accepts = true;
 	await page.click("[data-testid=mock-edit-toggle]");
-	assert.deepEqual(dialogs.splice(0), ["Discard the unsaved changes?"]);
+	assert.deepEqual(dialogs.messages.splice(0), [
+		"Discard the unsaved changes?",
+	]);
 	await frame.waitForFunction(
 		() => document.querySelector("[data-mock-editor-overlay]") === null,
 		{ timeout: 30_000 },
@@ -467,6 +497,270 @@ async function run(page: Page) {
 	await page.screenshot({ path: join(outputDirectory, "6-done.png") });
 }
 
+type Position = { x: number; y: number };
+
+const previewFrame = async (page: Page) => {
+	const handle = await page.waitForSelector("#storybook-preview-iframe", {
+		timeout: 120_000,
+	});
+	const frame = await handle?.contentFrame();
+	assert.ok(frame, "no preview frame");
+	return frame;
+};
+
+/** The board's frames by story id, at the place their style gives them on the board. */
+const framesOnBoard = (frame: Frame) =>
+	frame.$$eval("[data-board-frame]", (elements) =>
+		Object.fromEntries(
+			elements.map((element) => [
+				element.getAttribute("data-board-frame"),
+				{
+					x: Number.parseFloat((element as HTMLElement).style.left),
+					y: Number.parseFloat((element as HTMLElement).style.top),
+				},
+			]),
+		),
+	);
+
+/** Wait until the board shows `storyIds` and every frame has rendered its story. */
+async function waitForBoard(frame: Frame, storyIds: readonly string[]) {
+	await frame.waitForFunction(
+		(ids: readonly string[]) => {
+			const frames = [...document.querySelectorAll("[data-board-frame]")];
+			const shown = frames.map((element) =>
+				element.getAttribute("data-board-frame"),
+			);
+			return (
+				ids.every((id) => shown.includes(id)) &&
+				frames.every(
+					(element) =>
+						(element
+							.querySelector("iframe")
+							?.contentDocument?.querySelector("#storybook-root")
+							?.childElementCount ?? 0) > 0,
+				)
+			);
+		},
+		{ timeout: 120_000 },
+		storyIds,
+	);
+}
+
+const boardZoom = (frame: Frame) =>
+	frame.$eval("[data-board-frame]", (element) =>
+		Number(
+			/scale\(([^)]+)\)/.exec(
+				(element.parentElement as HTMLElement).style.transform,
+			)?.[1],
+		),
+	);
+
+/** The position of the first story of a CSF file, as its `parameters.board.position` says. */
+async function firstPositionIn(path: string): Promise<Position> {
+	const match = /position: \{ x: (-?\d+), y: (-?\d+) \}/.exec(
+		await readFile(path, "utf8"),
+	);
+	assert.ok(match, `${path} has no board position`);
+	return { x: Number(match[1]), y: Number(match[2]) };
+}
+
+/** Drag a frame by its body by `offset` screen pixels; answers where the board puts it. */
+async function dragFrame(
+	page: Page,
+	frame: Frame,
+	id: string,
+	offset: Position,
+	from: Position,
+) {
+	const [box] = await boxesIn(page, frame, `[data-board-frame="${id}"]`);
+	assert.ok(box, `no frame ${id} on the board`);
+	const start = {
+		x: Math.round(box.x + box.width / 2),
+		y: Math.round(box.y + box.height / 2),
+	};
+	const zoom = await boardZoom(frame);
+	await drag(page, start, { x: start.x + offset.x, y: start.y + offset.y });
+	return {
+		x: Math.round(from.x + offset.x / zoom),
+		y: Math.round(from.y + offset.y / zoom),
+	};
+}
+
+async function waitForPosition(path: string, expected: Position) {
+	for (let attempt = 0; attempt < 100; attempt++) {
+		if (isDeepStrictEqual(await firstPositionIn(path), expected)) return;
+		await sleep(200);
+	}
+	assert.deepEqual(
+		await firstPositionIn(path),
+		expected,
+		`${path} did not move`,
+	);
+}
+
+const sampleFrames: Readonly<Record<string, Position>> = {
+	"mocks-login--default": { x: 0, y: 0 },
+	"mocks-dashboard--default": { x: 480, y: 0 },
+	"mocks-settings--default": { x: 960, y: 0 },
+	[otherStoryId]: { x: 480, y: 400 },
+};
+
+async function runBoard(page: Page, dialogs: Dialogs) {
+	await page.goto(
+		`${baseUrl}/?path=/story/${boardStoryId}&globals=theme:dark`,
+		{
+			waitUntil: "domcontentloaded",
+		},
+	);
+	let frame = await previewFrame(page);
+	const saved = await firstPositionIn(mockPath);
+	const expected = { ...sampleFrames, [storyId]: saved };
+	await waitForBoard(frame, Object.keys(expected));
+	assert.deepEqual(
+		await framesOnBoard(frame),
+		expected,
+		"the board does not show every mock at its saved position",
+	);
+	log("board shows every mock at its saved position", expected);
+	await page.screenshot({ path: join(outputDirectory, "7-board.png") });
+
+	const moved = await dragFrame(page, frame, storyId, { x: 0, y: 200 }, saved);
+	await waitForPosition(mockPath, moved);
+	log("dragging a frame writes its position", moved);
+	await page.reload({ waitUntil: "domcontentloaded" });
+	frame = await previewFrame(page);
+	await waitForBoard(frame, [storyId]);
+	assert.deepEqual(
+		(await framesOnBoard(frame))[storyId],
+		moved,
+		"the moved frame is not at its new position after a reload",
+	);
+	log("the moved frame keeps its position after a reload");
+	await page.screenshot({ path: join(outputDirectory, "8-board-moved.png") });
+
+	const buttonStories = await readFile(buttonStoriesPath, "utf8");
+	await page.goto(
+		`${baseUrl}/?path=/story/components-button--danger&globals=theme:dark`,
+		{ waitUntil: "domcontentloaded" },
+	);
+	await page.waitForSelector("[data-testid=mock-duplicate]:not([disabled])", {
+		timeout: 60_000,
+	});
+	dialogs.answer = duplicateName;
+	await page.click("[data-testid=mock-duplicate]");
+	await page.waitForFunction(
+		(id) => location.search.includes(`/story/${id}`),
+		{ timeout: 60_000 },
+		duplicateStoryId,
+	);
+	frame = await previewFrame(page);
+	await frame.waitForSelector("[data-mock-editor-overlay]", {
+		timeout: 60_000,
+	});
+	await waitForPanelText(page, "mock-status", "Saved");
+	assert.deepEqual(dialogs.messages.splice(0), [
+		"Name of the new mock, in PascalCase",
+	]);
+	log("duplicating an args-only story opens the new mock in the editor");
+	await page.screenshot({
+		path: join(outputDirectory, "9-duplicate-editing.png"),
+	});
+	const deleteBox = await boxOfButton(page, frame, "Delete");
+	await page.mouse.click(center(deleteBox).x, center(deleteBox).y);
+	await waitForPanelText(page, "mock-selection", "<Button> Delete");
+	await page.click("input[data-prop=label]", { count: 3 });
+	await page.keyboard.type("Remove");
+	await page.click("[data-testid=mock-status]");
+	await page.click("[data-testid=mock-save]");
+	await waitForPanelText(page, "mock-status", "Saved");
+	const rightmost = Object.values({ ...sampleFrames, [storyId]: moved }).reduce(
+		(best, position) => (position.x > best.x ? position : best),
+	);
+	assert.equal(
+		await readFile(duplicatePath, "utf8"),
+		[
+			'import type { Meta, StoryObj } from "@storybook/react-vite";',
+			'import { Button } from "../src/components/Button";',
+			"",
+			`const meta = { title: "Mocks/${duplicateName}" } satisfies Meta;`,
+			"export default meta;",
+			"",
+			"export const Default: StoryObj = {",
+			`\tparameters: { board: { position: { x: ${rightmost.x + 480}, y: ${rightmost.y} } } },`,
+			'\trender: () => <Button label="Remove" variant="danger" disabled />,',
+			"};",
+			"",
+		].join("\n"),
+		"the duplicated mock is not the expected one",
+	);
+	assert.equal(
+		await readFile(buttonStoriesPath, "utf8"),
+		buttonStories,
+		"duplicating changed the original story",
+	);
+	log("the duplicated mock is edited and saved; the original is unchanged");
+	await page.screenshot({
+		path: join(outputDirectory, "10-duplicate-saved.png"),
+	});
+
+	await page.click(`[data-item-id="${boardStoryId}"]`);
+	await waitForBoard(frame, [storyId, duplicateStoryId]);
+	await frame.click(`[data-board-frame="${storyId}"] [data-board-open]`);
+	await page.waitForFunction(
+		(id) => location.search.includes(`/story/${id}`),
+		{ timeout: 60_000 },
+		storyId,
+	);
+	await frame.waitForSelector("section.card", { timeout: 60_000 });
+	await page.click("[data-testid=mock-edit-toggle]");
+	await frame.waitForSelector("[data-mock-editor-overlay]", {
+		timeout: 30_000,
+	});
+	await waitForPanelText(page, "mock-status", "Saved");
+	const cancelBox = await boxOfButton(page, frame, "Cancel");
+	await page.mouse.click(center(cancelBox).x, center(cancelBox).y);
+	await waitForPanelText(page, "mock-selection", "<Button> Cancel");
+	await page.select("select[data-prop=variant]", "danger");
+	await waitForPanelText(page, "mock-status", "Unsaved changes");
+
+	await page.click(`[data-item-id="${boardStoryId}"]`);
+	await waitForBoard(frame, [storyId]);
+	const movedAgain = await dragFrame(
+		page,
+		frame,
+		storyId,
+		{ x: -40, y: 40 },
+		moved,
+	);
+	await waitForPosition(mockPath, movedAgain);
+	log("the board moves a mock with unsaved edits", movedAgain);
+	await page.screenshot({
+		path: join(outputDirectory, "11-board-move-while-editing.png"),
+	});
+	await frame.click(`[data-board-frame="${storyId}"] [data-board-edit]`);
+	await frame.waitForSelector("[data-mock-editor-overlay]", {
+		timeout: 60_000,
+	});
+	await waitForPanelText(page, "mock-status", "Unsaved changes");
+	await page.click("[data-testid=mock-save]");
+	await waitForPanelText(page, "mock-status", "Saved");
+	assert.equal(
+		await readFile(mockPath, "utf8"),
+		expectedSaved
+			.replace("{ x: 0, y: 400 }", `{ x: ${movedAgain.x}, y: ${movedAgain.y} }`)
+			.replace(
+				'<Button label="Cancel" variant="secondary" />',
+				'<Button label="Cancel" variant="danger" />',
+			),
+		"the save after the board move lost one of the changes",
+	);
+	assert.deepEqual(dialogs.messages, [], "the board flow asked a question");
+	log("the save after the board move keeps both changes without a conflict");
+	await page.screenshot({
+		path: join(outputDirectory, "12-saved-after-move.png"),
+	});
+}
+
 async function main() {
 	assert.ok(
 		existsSync(chromePath),
@@ -477,6 +771,7 @@ async function main() {
 	await mkdir(entryDirectory, { recursive: true });
 	await writeFile(entryPath, entrySource);
 	await writeFile(mockPath, original);
+	await rm(duplicatePath, { force: true });
 	const server = await startStorybook();
 	const browser = await puppeteer.launch({
 		executablePath: chromePath,
@@ -487,13 +782,16 @@ async function main() {
 	try {
 		const page = await browser.newPage();
 		page.on("pageerror", (error) => errors.push(String(error)));
-		await run(page);
+		const dialogs = answerDialogs(page);
+		await run(page, dialogs);
+		await runBoard(page, dialogs);
 		assert.deepEqual(errors, [], "the page threw");
 		console.log(`e2e passed; screenshots in ${outputDirectory}`);
 	} finally {
 		await browser.close();
 		stopStorybook(server);
 		await rm(mockDirectory, { recursive: true, force: true });
+		await rm(duplicatePath, { force: true });
 		await rm(entryDirectory, { recursive: true, force: true });
 	}
 }
