@@ -284,7 +284,21 @@ const styles = {
 		padding: 0,
 	},
 	content: { flex: 1, border: "none", width: "100%", pointerEvents: "none" },
+	/** A form control drawn by the board, so a project's CSS reset such as Tailwind's leaves it visible. */
+	control: {
+		border: "1px solid #94a3b8",
+		borderRadius: 4,
+		padding: "2px 6px",
+		background: "#fff",
+		color: "#0f172a",
+		font: "inherit",
+	},
 } satisfies Record<string, CSSProperties>;
+
+const controlStyle = (disabled = false): CSSProperties => ({
+	...styles.control,
+	opacity: disabled ? 0.5 : 1,
+});
 
 /**
  * Every mock story in the writable directories as a frame at its saved place. A frame renders its
@@ -522,6 +536,7 @@ export function Board({
 										type="button"
 										data-board-edit
 										disabled={frame.unsupported !== undefined}
+										style={controlStyle(frame.unsupported !== undefined)}
 										title={
 											frame.unsupported ?? `Open ${frame.label} in the editor`
 										}
@@ -622,11 +637,13 @@ function Toolbar({
 				<input
 					aria-label="New mock name"
 					placeholder="NewMock"
+					style={controlStyle()}
 					value={name}
 					onChange={(event) => setName(event.target.value)}
 				/>
 				<select
 					aria-label="Root component"
+					style={controlStyle()}
 					value={chosen ?? ""}
 					onChange={(event) => setComponent(event.target.value)}
 				>
@@ -636,7 +653,11 @@ function Toolbar({
 						</option>
 					))}
 				</select>
-				<button type="submit" disabled={creating || !chosen}>
+				<button
+					type="submit"
+					disabled={creating || !chosen}
+					style={controlStyle(creating || !chosen)}
+				>
 					New mock
 				</button>
 			</form>
