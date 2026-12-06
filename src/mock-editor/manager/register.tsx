@@ -1,6 +1,10 @@
 /** @jsxRuntime automatic */
 import { useCallback, useEffect } from "react";
-import { AddonPanel, ToggleButton } from "storybook/internal/components";
+import {
+	AddonPanel,
+	Button,
+	ToggleButton,
+} from "storybook/internal/components";
 import {
 	addons,
 	type HashEntry,
@@ -17,7 +21,7 @@ import {
 	editorParameter,
 	type OpenStoryRequest,
 } from "../canvas-protocol.ts";
-import { isWritablePath } from "../protocol.ts";
+import { isWritablePath, mockNamePattern } from "../protocol.ts";
 import { type EditorState, isDirty } from "../session.ts";
 import {
 	type Controller,
@@ -32,6 +36,10 @@ const discardQuestion = "Discard the unsaved changes?";
 
 const hasUnsavedEdits = (editor: EditorState) =>
 	editor.phase === "editing" && isDirty(editor.session);
+
+/** A name for a copy of a story: the last part of its title and its export, such as `ButtonDanger`. */
+const suggestedName = (title: string, exportName: string) =>
+	`${title.split("/").at(-1) ?? ""}${exportName}`.replace(/[^A-Za-z0-9]/g, "");
 
 const isRequestedStory =
 	(request: OpenStoryRequest) =>
@@ -53,7 +61,8 @@ function EditButton({ controller }: { controller: Controller }) {
 	const { storyId, index } = useStorybookState();
 	const [globals, updateGlobals] = useGlobals();
 	const { disable } = useParameter<EditorParameter>(editorParameter, {});
-	const { catalog, editor, pendingOpen } = useControllerState(controller);
+	const { catalog, editor, pendingOpen, sourceCheck } =
+		useControllerState(controller);
 	const entry = api.getCurrentStoryData();
 	const importPath = entry?.type === "story" ? entry.importPath : undefined;
 	const exportName = entry?.type === "story" ? entry.exportName : undefined;
@@ -61,6 +70,14 @@ function EditButton({ controller }: { controller: Controller }) {
 		catalog.kind === "loaded" &&
 		importPath !== undefined &&
 		isWritablePath(importPath, catalog.catalog.writableDirectories);
+	const copyable =
+		entry?.type === "story" &&
+		entry.prepared &&
+		!disable &&
+		catalog.kind === "loaded" &&
+		importPath !== undefined &&
+		exportName !== undefined &&
+		!writable;
 	const on = globals[editGlobal] === true;
 	const startEditing = useCallback(
 		(story: StoryEntry) => {
@@ -156,8 +173,54 @@ function EditButton({ controller }: { controller: Controller }) {
 		updateGlobals,
 	]);
 
-	if (disable || !writable || !importPath || !exportName) return null;
+	useEffect(() => {
+		if (copyable && sourceCheck?.storyId !== storyId)
+			void controller.checkSource({ storyId, importPath, exportName });
+	}, [
+		copyable,
+		sourceCheck?.storyId,
+		storyId,
+		importPath,
+		exportName,
+		controller,
+	]);
+
+	if (disable || !importPath || !exportName) return null;
 	const story: StoryEntry = { storyId, importPath, exportName };
+	if (copyable) {
+		const check = sourceCheck?.storyId === storyId ? sourceCheck.check : null;
+		return (
+			<Button
+				ariaLabel={false}
+				data-testid="mock-duplicate"
+				disabled={check?.kind !== "supported"}
+				tooltip={
+					check?.kind === "unsupported"
+						? `This story cannot be copied into a mock: ${check.reason}`
+						: "Copy this story into a new mock and edit the copy"
+				}
+				onClick={() => {
+					const name = window.prompt(
+						"Name of the new mock, in PascalCase",
+						suggestedName(entry?.title ?? "", exportName),
+					);
+					if (name === null) return;
+					if (!mockNamePattern.test(name)) {
+						window.alert(
+							`${name} is not a PascalCase name, such as CheckoutPage.`,
+						);
+						return;
+					}
+					void controller.duplicate(name, story).then((failure) => {
+						if (failure) window.alert(`The mock was not created: ${failure}`);
+					});
+				}}
+			>
+				Duplicate as mock
+			</Button>
+		);
+	}
+	if (!writable) return null;
 	return (
 		<ToggleButton
 			pressed={on}

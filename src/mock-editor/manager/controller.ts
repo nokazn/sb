@@ -12,6 +12,7 @@ import {
 	type Catalog,
 	type Channel,
 	call,
+	type MockSourceCheck,
 	type WriteMockResult,
 } from "../protocol.ts";
 import {
@@ -35,6 +36,11 @@ export type ManagerState = {
 	readonly editor: EditorState;
 	/** A story to show once Storybook's index has it, such as a mock just created. */
 	readonly pendingOpen: OpenStoryRequest | null;
+	/** Whether a story outside the writable directories can be copied into a mock; null while asking. */
+	readonly sourceCheck: {
+		readonly storyId: string;
+		readonly check: MockSourceCheck | null;
+	} | null;
 };
 
 type ManagerAction =
@@ -42,7 +48,12 @@ type ManagerAction =
 	| { readonly type: "catalogLoaded"; readonly catalog: Catalog }
 	| { readonly type: "catalogFailed"; readonly message: string }
 	| { readonly type: "requestOpen"; readonly request: OpenStoryRequest }
-	| { readonly type: "openHandled" };
+	| { readonly type: "openHandled" }
+	| {
+			readonly type: "sourceChecked";
+			readonly storyId: string;
+			readonly check: MockSourceCheck | null;
+	  };
 
 function managerReducer(
 	state: ManagerState,
@@ -59,6 +70,14 @@ function managerReducer(
 			return { ...state, pendingOpen: action.request };
 		case "openHandled":
 			return state.pendingOpen ? { ...state, pendingOpen: null } : state;
+		case "sourceChecked":
+			return action.check !== null &&
+				state.sourceCheck?.storyId !== action.storyId
+				? state
+				: {
+						...state,
+						sourceCheck: { storyId: action.storyId, check: action.check },
+					};
 		default: {
 			const editor = editorReducer(state.editor, action);
 			return editor === state.editor ? state : { ...state, editor };
@@ -86,6 +105,7 @@ export function createController(channel: Channel) {
 		catalog: { kind: "loading" },
 		editor: closedEditor,
 		pendingOpen: null,
+		sourceCheck: null,
 	};
 	const listeners = new Set<() => void>();
 
@@ -172,6 +192,47 @@ export function createController(channel: Channel) {
 		}
 	};
 
+	const checkSource = async ({
+		storyId,
+		importPath,
+		exportName,
+	}: StoryEntry) => {
+		dispatch({ type: "sourceChecked", storyId, check: null });
+		const check = await call(channel, "checkMockSource", {
+			source: { kind: "story", path: importPath, exportName },
+		}).catch(
+			(error: unknown): MockSourceCheck => ({
+				kind: "unsupported",
+				reason: messageOf(error),
+			}),
+		);
+		dispatch({ type: "sourceChecked", storyId, check });
+	};
+
+	/** Copy a story into a new mock and open the mock in the editor. Answers why it failed, if it did. */
+	const duplicate = async (
+		name: string,
+		{ importPath, exportName }: StoryEntry,
+	): Promise<string | undefined> => {
+		try {
+			const created = await call(channel, "createMock", {
+				name,
+				source: { kind: "story", path: importPath, exportName },
+			});
+			dispatch({
+				type: "requestOpen",
+				request: {
+					importPath: created.path,
+					exportName: created.exportName,
+					edit: true,
+				},
+			});
+			return undefined;
+		} catch (error) {
+			return messageOf(error);
+		}
+	};
+
 	const insertComponent = (
 		name: string,
 		target?: { readonly parentId: NodeId; readonly index: number },
@@ -235,6 +296,8 @@ export function createController(channel: Channel) {
 		requestOpen: (request: OpenStoryRequest) =>
 			dispatch({ type: "requestOpen", request }),
 		openHandled: () => dispatch({ type: "openHandled" }),
+		checkSource,
+		duplicate,
 		open,
 		close: () => dispatch({ type: "close" }),
 		save,

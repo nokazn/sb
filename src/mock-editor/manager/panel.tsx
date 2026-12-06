@@ -35,7 +35,8 @@ const Message = ({ children }: { children: ReactNode }) => (
 
 export function EditorPanel({ controller }: { controller: Controller }) {
 	const { storyId } = useStorybookState();
-	const { catalog, editor, pendingOpen } = useControllerState(controller);
+	const { catalog, editor, pendingOpen, sourceCheck } =
+		useControllerState(controller);
 	if (pendingOpen)
 		return (
 			<Message>
@@ -63,6 +64,14 @@ export function EditorPanel({ controller }: { controller: Controller }) {
 				The unsaved changes to {editor.session.exportName} in{" "}
 				{editor.session.file.path} are kept. Open that story again to keep
 				editing it.
+			</Message>
+		);
+	if (sourceCheck?.storyId === storyId && sourceCheck.check)
+		return (
+			<Message>
+				{sourceCheck.check.kind === "supported"
+					? "This story is outside the mock directories. Press “Duplicate as mock” in the toolbar to copy it into a new mock and edit the copy."
+					: `This story cannot be copied into a mock: ${sourceCheck.check.reason}`}
 			</Message>
 		);
 	if (
