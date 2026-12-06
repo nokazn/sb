@@ -1,9 +1,9 @@
-import { matchesGlob } from "node:path";
+import { matchesGlob, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { getService } from "storybook/internal/core-server";
 import type { Options, StoriesEntry } from "storybook/internal/types";
 import type { InlineConfig, Plugin } from "vite";
-import type { Channel } from "./protocol.ts";
+import { type Channel, isWritablePath } from "./protocol.ts";
 import { formatWithBiome } from "./server/format.ts";
 import { createHandlers, serveChannel } from "./server/handler.ts";
 import { projectTailwind } from "./server/tailwind.ts";
@@ -91,16 +91,54 @@ function componentsPlugin(globs: readonly string[]): Plugin {
 	};
 }
 
+/**
+ * Stopgap: rebuild the Tailwind 4 entry when a story file appears in a writable directory, such as
+ * a mock the editor just created. Tailwind's Vite plugin hands its source globs to `addWatchFile`,
+ * which Vite takes as one file name, so a file created after start never rebuilds the CSS and its
+ * saved classes would stay unstyled until the next restart.
+ */
+function tailwindSourcesPlugin(
+	projectRoot: string,
+	entry: string,
+	writableDirectories: readonly string[],
+): Plugin {
+	return {
+		name: "mock-editor-tailwind-sources",
+		configureServer: (server) => {
+			server.watcher.on("add", (file) => {
+				const path = `./${relative(projectRoot, file).split(sep).join("/")}`;
+				if (!isWritablePath(path, writableDirectories)) return;
+				const client = server.environments.client;
+				for (const module of client?.moduleGraph.getModulesByFile(entry) ?? [])
+					void client?.reloadModule(module);
+			});
+		},
+	};
+}
+
 export const viteFinal = (
 	config: InlineConfig,
 	options: Partial<MockEditorOptions>,
-): InlineConfig => ({
-	...config,
-	plugins: [
-		...(config.plugins ?? []),
-		componentsPlugin(settingsOf(options).components),
-	],
-});
+): InlineConfig => {
+	const projectRoot = process.cwd();
+	const settings = settingsOf(options);
+	return {
+		...config,
+		plugins: [
+			...(config.plugins ?? []),
+			componentsPlugin(settings.components),
+			...(options.tailwind?.endsWith(".css")
+				? [
+						tailwindSourcesPlugin(
+							projectRoot,
+							resolve(projectRoot, options.tailwind),
+							settings.writableDirectories,
+						),
+					]
+				: []),
+		],
+	};
+};
 
 export const experimental_serverChannel = async (
 	channel: Channel,
