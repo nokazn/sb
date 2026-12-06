@@ -187,9 +187,14 @@ function tailwind3(
 	const postcss = createRequire(
 		projectRequire.resolve("tailwindcss/package.json"),
 	)("postcss") as PostcssProcessor;
+	/** `loadConfig` goes through `require`, whose cache would keep the config as it was first read. */
+	const currentConfig = () => {
+		delete projectRequire.cache[path];
+		return loadConfig(path);
+	};
 	return {
 		tokens: async () => {
-			const { theme } = resolveConfig(loadConfig(path));
+			const { theme } = resolveConfig(currentConfig());
 			return {
 				color: tokensOf(flattenColorPalette(theme[themeKeys.color])),
 				spacing: tokensOf(theme[themeKeys.spacing]),
@@ -199,7 +204,7 @@ function tailwind3(
 		},
 		classCss: async (classes) => {
 			const config = {
-				...loadConfig(path),
+				...currentConfig(),
 				content: [{ raw: classes.join(" "), extension: "html" }],
 				safelist: [],
 			};

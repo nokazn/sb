@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, realpath, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { projectTailwind } from "./tailwind.ts";
 
 const sbRoot = fileURLToPath(new URL("../../..", import.meta.url));
@@ -87,7 +87,7 @@ describe("Tailwind 4, with the theme of sb's CSS entry", () => {
 
 describe("Tailwind 3, with the theme of a config file", () => {
 	let projectRoot: string;
-	beforeAll(async () => {
+	beforeEach(async () => {
 		projectRoot = await createTailwind3Project();
 	});
 
@@ -119,6 +119,18 @@ describe("Tailwind 3, with the theme of a config file", () => {
 		expect(tokens.fontSize).toEqual(
 			expect.arrayContaining([{ name: "xl", value: "1.25rem" }]),
 		);
+	});
+
+	it("reads the config again after it changes", async () => {
+		const tailwind = projectTailwind(projectRoot, "tailwind.config.cjs");
+		const brand = async () =>
+			(await tailwind.tokens()).color.find(({ name }) => name === "brand");
+		expect(await brand()).toEqual({ name: "brand", value: "#123456" });
+		await writeFile(
+			join(projectRoot, "tailwind.config.cjs"),
+			'module.exports = { content: [], theme: { extend: { colors: { brand: "#654321" } } } };\n',
+		);
+		expect(await brand()).toEqual({ name: "brand", value: "#654321" });
 	});
 
 	it("compiles classes no source holds to their utilities only", async () => {
