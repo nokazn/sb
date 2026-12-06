@@ -10,6 +10,18 @@ import { paletteDragType } from "../canvas-protocol.ts";
 import type { ElementNode, Literal, Node } from "../model.ts";
 import type { CatalogComponent, PropSpec } from "../protocol.ts";
 import { isDirty, type Session } from "../session.ts";
+import {
+	parseClassName,
+	printClassName,
+	type StyleProperty,
+	type StyleValue,
+	styleOf,
+	styleProperties,
+	stylePropertyNames,
+	type Token,
+	type Tokens,
+	withStyle,
+} from "../style.ts";
 import { findNode } from "../tree.ts";
 import type { Controller, ManagerState } from "./controller.ts";
 
@@ -26,6 +38,14 @@ const styles = {
 		gap: "6px 10px",
 		alignItems: "center",
 		marginTop: 6,
+	},
+	styleLabel: { paddingLeft: 12, opacity: 0.8 },
+	swatch: {
+		width: 14,
+		height: 14,
+		flex: "none",
+		borderRadius: 3,
+		border: "1px solid #94a3b8",
 	},
 } satisfies Record<string, CSSProperties>;
 
@@ -93,6 +113,7 @@ export function EditorPanel({ controller }: { controller: Controller }) {
 			controller={controller}
 			session={editor.session}
 			components={catalog.catalog.components}
+			tokens={catalog.catalog.tokens}
 		/>
 	);
 }
@@ -114,10 +135,12 @@ function SessionPanel({
 	controller,
 	session,
 	components,
+	tokens,
 }: {
 	controller: Controller;
 	session: Session;
 	components: readonly CatalogComponent[];
+	tokens: Tokens | null;
 }) {
 	const { dispatch } = controller;
 	const saving = session.status.kind === "saving";
@@ -215,6 +238,7 @@ function SessionPanel({
 						component={components.find(
 							({ name }) => name === selected.component,
 						)}
+						tokens={tokens}
 						controller={controller}
 					/>
 				)}
@@ -262,10 +286,12 @@ function textOf(node: ElementNode): string | undefined {
 function PropsForm({
 	node,
 	component,
+	tokens,
 	controller,
 }: {
 	node: ElementNode;
 	component: CatalogComponent | undefined;
+	tokens: Tokens | null;
 	controller: Controller;
 }) {
 	const fields =
@@ -274,16 +300,165 @@ function PropsForm({
 		) ?? [];
 	return (
 		<div style={styles.fields}>
-			{fields.map((spec) => (
-				<Fragment key={spec.name}>
-					<label htmlFor={`mock-prop-${spec.name}`}>
-						{spec.name}
-						{spec.required ? " *" : ""}
+			{fields.map((spec) =>
+				spec.name === "className" &&
+				spec.type.kind === "string" &&
+				tokens &&
+				node.props.className?.kind !== "opaque" ? (
+					<StyleFields
+						key={spec.name}
+						node={node}
+						tokens={tokens}
+						controller={controller}
+					/>
+				) : (
+					<Fragment key={spec.name}>
+						<label htmlFor={`mock-prop-${spec.name}`}>
+							{spec.name}
+							{spec.required ? " *" : ""}
+						</label>
+						<PropField spec={spec} node={node} controller={controller} />
+					</Fragment>
+				),
+			)}
+		</div>
+	);
+}
+
+/**
+ * `className` as its classes, and as one field per property of the style registry. A field
+ * rewrites only the classes of its property, so variants and other classes keep their places.
+ */
+function StyleFields({
+	node,
+	tokens,
+	controller,
+}: {
+	node: ElementNode;
+	tokens: Tokens;
+	controller: Controller;
+}) {
+	const { dispatch } = controller;
+	const current = node.props.className;
+	const className = current?.kind === "literal" ? String(current.value) : "";
+	const parsed = parseClassName(className, tokens);
+	const style = styleOf(parsed);
+	const setClassName = (value: string, typing: boolean) =>
+		dispatch({
+			type: "setProp",
+			id: node.id,
+			name: "className",
+			value: value === "" ? undefined : value,
+			typing,
+		});
+	const endTyping = () => dispatch({ type: "endTyping" });
+	return (
+		<>
+			<label htmlFor="mock-prop-className">className</label>
+			<input
+				id="mock-prop-className"
+				data-prop="className"
+				value={className}
+				onChange={(event) => setClassName(event.target.value, true)}
+				onBlur={endTyping}
+			/>
+			{stylePropertyNames.map((property) => (
+				<Fragment key={property}>
+					<label htmlFor={`mock-style-${property}`} style={styles.styleLabel}>
+						{styleProperties[property].label}
 					</label>
-					<PropField spec={spec} node={node} controller={controller} />
+					<StyleField
+						property={property}
+						value={style[property]}
+						tokens={tokens[styleProperties[property].kind]}
+						onChange={(value, typing) =>
+							setClassName(
+								printClassName(withStyle(parsed, property, value)),
+								typing,
+							)
+						}
+						onBlur={endTyping}
+					/>
 				</Fragment>
 			))}
-		</div>
+		</>
+	);
+}
+
+/** The select's value while the property holds an arbitrary value; no token name has brackets. */
+const arbitraryOption = "[arbitrary]";
+
+function StyleField({
+	property,
+	value,
+	tokens,
+	onChange,
+	onBlur,
+}: {
+	property: StyleProperty;
+	value: StyleValue | undefined;
+	tokens: readonly Token[];
+	onChange: (value: StyleValue | undefined, typing: boolean) => void;
+	onBlur: () => void;
+}) {
+	const { label, kind } = styleProperties[property];
+	const shown =
+		value?.kind === "token"
+			? tokens.find(({ name }) => name === value.name)?.value
+			: value?.value;
+	return (
+		<span style={styles.row}>
+			<select
+				id={`mock-style-${property}`}
+				data-style={property}
+				value={
+					value === undefined
+						? ""
+						: value.kind === "token"
+							? value.name
+							: arbitraryOption
+				}
+				onChange={(event) => {
+					const name = event.target.value;
+					if (name !== arbitraryOption)
+						onChange(name === "" ? undefined : { kind: "token", name }, false);
+				}}
+			>
+				<option value="">(none)</option>
+				{value?.kind === "raw" && (
+					<option value={arbitraryOption} disabled>
+						(value)
+					</option>
+				)}
+				{tokens.map((token) => (
+					<option key={token.name} value={token.name}>
+						{kind === "color" ? token.name : `${token.name} · ${token.value}`}
+					</option>
+				))}
+			</select>
+			<input
+				aria-label={`${label} as a CSS value`}
+				data-style-raw={property}
+				placeholder={kind === "color" ? "#123456" : "12px"}
+				value={value?.kind === "raw" ? value.value : ""}
+				onChange={(event) =>
+					onChange(
+						event.target.value === ""
+							? undefined
+							: { kind: "raw", value: event.target.value },
+						true,
+					)
+				}
+				onBlur={onBlur}
+			/>
+			{kind === "color" && (
+				<span
+					aria-hidden
+					data-style-swatch={property}
+					style={{ ...styles.swatch, background: shown ?? "transparent" }}
+				/>
+			)}
+		</span>
 	);
 }
 

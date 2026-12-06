@@ -41,6 +41,8 @@ export type CanvasState = {
 	readonly selection: NodeId | null;
 	/** Components whose `children` is a ReactNode slot. */
 	readonly containers: readonly string[];
+	/** Whether the server compiles classes with the project's Tailwind, for classes not saved yet. */
+	readonly tailwind: boolean;
 };
 
 export type CanvasCommand =

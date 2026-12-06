@@ -119,6 +119,9 @@ export function createController(channel: Channel) {
 			containers: componentsOf(state.catalog)
 				.filter(isContainer)
 				.map((component) => component.name),
+			tailwind:
+				state.catalog.kind === "loaded" &&
+				state.catalog.catalog.tokens !== null,
 		};
 		channel.emit(canvasStateEvent, JSON.stringify(canvasState));
 	};

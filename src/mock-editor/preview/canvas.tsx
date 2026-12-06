@@ -22,6 +22,7 @@ import {
 	paletteDragType,
 } from "../canvas-protocol.ts";
 import type { Node as MockNode, NodeId } from "../model.ts";
+import { call } from "../protocol.ts";
 import { componentsOf } from "../tree.ts";
 import { type DomMap, domNodesByKey } from "./fiber.ts";
 import { boundsOf, type DropTarget, dropTargetAt, nodeAt } from "./geometry.ts";
@@ -292,6 +293,50 @@ function Overlay({ state }: { state: CanvasState }) {
 	);
 }
 
+/** Every class of the tree's `className` literals once, in a stable order. */
+function classesOf(root: MockNode): string[] {
+	const classes = new Set<string>();
+	for (const { props } of componentsOf(root)) {
+		const className = props.className;
+		if (className?.kind === "literal" && typeof className.value === "string")
+			for (const part of className.value.split(/\s+/))
+				if (part !== "") classes.add(part);
+	}
+	return [...classes].toSorted();
+}
+
+/**
+ * The CSS of the tree's classes, from the project's Tailwind. A class picked in the editor has no
+ * CSS until the saved file reaches Tailwind's own build, and the classes already in that build are
+ * compiled again so that this sheet, which comes later, keeps Tailwind's order among them.
+ */
+function ClassCss({ classes }: { classes: string }) {
+	const [css, setCss] = useState("");
+	useEffect(() => {
+		if (classes === "") {
+			setCss("");
+			return;
+		}
+		let current = true;
+		call(addons.getChannel(), "classCss", { classes: classes.split(" ") }).then(
+			(result) => {
+				if (current) setCss(result.css);
+			},
+			(error: unknown) => {
+				if (current)
+					console.error(`The mock editor could not compile ${classes}`, error);
+			},
+		);
+		return () => {
+			current = false;
+		};
+	}, [classes]);
+	return createPortal(
+		<style data-mock-editor-classes>{css}</style>,
+		document.head,
+	);
+}
+
 /** Renders the Manager's tree for a story with the real components, in place of its render. */
 export function MockCanvas({ storyId }: { storyId: string }) {
 	const [state, setState] = useState<CanvasState | null>(null);
@@ -315,6 +360,7 @@ export function MockCanvas({ storyId }: { storyId: string }) {
 	return (
 		<>
 			{renderNode(state.root)}
+			{state.tailwind && <ClassCss classes={classesOf(state.root).join(" ")} />}
 			{createPortal(<Overlay state={state} />, document.body)}
 		</>
 	);
