@@ -14,7 +14,7 @@
 	},
 	"devDependencies": {
 		"@biomejs/biome": "^2.6.9",
-		"@storybook/react-vite": "11.0.0-rc.1",
+		"@storybook/react-vite": "11.0.0",
 		"@tailwindcss/node": "4.3.5",
 		"@tailwindcss/vite": "4.3.5",
 		"@types/node": "^26.6.11",
@@ -23,7 +23,7 @@
 		"puppeteer-core": "^25.19.0",
 		"react": "^19.3.1",
 		"react-dom": "^19.3.1",
-		"storybook": "11.0.0-rc.1",
+		"storybook": "11.0.0",
 		"tailwindcss": "4.3.5",
 		"tailwindcss-v3": "npm:tailwindcss@3.4.19",
 		"typescript": "~5.9.3",
