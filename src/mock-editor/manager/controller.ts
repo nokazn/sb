@@ -134,14 +134,16 @@ export function createController(channel: Channel) {
 		for (const listener of listeners) listener();
 	};
 
+	let latestCatalogRequest = 0;
 	const loadCatalog = async () => {
+		const request = ++latestCatalogRequest;
 		try {
-			dispatch({
-				type: "catalogLoaded",
-				catalog: await call(channel, "catalog", {}),
-			});
+			const catalog = await call(channel, "catalog", {});
+			if (request === latestCatalogRequest)
+				dispatch({ type: "catalogLoaded", catalog });
 		} catch (error) {
-			dispatch({ type: "catalogFailed", message: messageOf(error) });
+			if (request === latestCatalogRequest)
+				dispatch({ type: "catalogFailed", message: messageOf(error) });
 		}
 	};
 
