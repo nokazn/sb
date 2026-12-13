@@ -726,7 +726,9 @@ describe("saving from the editor", () => {
 describe("Tailwind over the channel", () => {
 	it("answers the catalog with the theme's tokens and compiles classes to CSS", async () => {
 		const catalog = await call(channel, "catalog", {});
-		expect(catalog.tokens?.color).toContainEqual({
+		expect(
+			catalog.theme.kind === "loaded" && catalog.theme.tokens.color,
+		).toContainEqual({
 			name: "accent",
 			value: "#f59e0b",
 		});
@@ -743,9 +745,24 @@ describe("Tailwind over the channel", () => {
 		).rejects.toThrow("params.classes[0] is not allowed");
 	});
 
+	it("still answers the components when the theme fails to load, with the reason", async () => {
+		const brokenTheme = await serve({
+			tokens: () => Promise.reject(new Error("the theme does not parse")),
+			classCss: () => Promise.reject(new Error("the theme does not parse")),
+		});
+		const catalog = await call(brokenTheme, "catalog", {});
+		expect(catalog.components.length).toBeGreaterThan(0);
+		expect(catalog.theme).toEqual({
+			kind: "failed",
+			message: "the theme does not parse",
+		});
+	});
+
 	it("answers no tokens and compiles no classes without a theme", async () => {
 		const withoutTheme = await serve(undefined);
-		expect((await call(withoutTheme, "catalog", {})).tokens).toBeNull();
+		expect((await call(withoutTheme, "catalog", {})).theme).toEqual({
+			kind: "none",
+		});
 		await expect(
 			call(withoutTheme, "classCss", { classes: ["bg-accent"] }),
 		).rejects.toThrow("no Tailwind theme is configured");

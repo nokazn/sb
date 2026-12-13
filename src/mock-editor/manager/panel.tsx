@@ -8,7 +8,7 @@ import {
 import { useStorybookState } from "storybook/manager-api";
 import { paletteDragType } from "../canvas-protocol.ts";
 import type { ElementNode, Literal, Node } from "../model.ts";
-import type { CatalogComponent, PropSpec } from "../protocol.ts";
+import type { CatalogComponent, PropSpec, ThemeTokens } from "../protocol.ts";
 import { isDirty, type Session } from "../session.ts";
 import {
 	parseClassName,
@@ -113,7 +113,7 @@ export function EditorPanel({ controller }: { controller: Controller }) {
 			controller={controller}
 			session={editor.session}
 			components={catalog.catalog.components}
-			tokens={catalog.catalog.tokens}
+			theme={catalog.catalog.theme}
 		/>
 	);
 }
@@ -135,12 +135,12 @@ function SessionPanel({
 	controller,
 	session,
 	components,
-	tokens,
+	theme,
 }: {
 	controller: Controller;
 	session: Session;
 	components: readonly CatalogComponent[];
-	tokens: Tokens | null;
+	theme: ThemeTokens;
 }) {
 	const { dispatch } = controller;
 	const saving = session.status.kind === "saving";
@@ -238,7 +238,7 @@ function SessionPanel({
 						component={components.find(
 							({ name }) => name === selected.component,
 						)}
-						tokens={tokens}
+						theme={theme}
 						controller={controller}
 					/>
 				)}
@@ -286,12 +286,12 @@ function textOf(node: ElementNode): string | undefined {
 function PropsForm({
 	node,
 	component,
-	tokens,
+	theme,
 	controller,
 }: {
 	node: ElementNode;
 	component: CatalogComponent | undefined;
-	tokens: Tokens | null;
+	theme: ThemeTokens;
 	controller: Controller;
 }) {
 	const fields =
@@ -303,12 +303,12 @@ function PropsForm({
 			{fields.map((spec) =>
 				spec.name === "className" &&
 				spec.type.kind === "string" &&
-				tokens &&
+				theme.kind === "loaded" &&
 				node.props.className?.kind !== "opaque" ? (
 					<StyleFields
 						key={spec.name}
 						node={node}
-						tokens={tokens}
+						tokens={theme.tokens}
 						controller={controller}
 					/>
 				) : (
@@ -317,7 +317,16 @@ function PropsForm({
 							{spec.name}
 							{spec.required ? " *" : ""}
 						</label>
-						<PropField spec={spec} node={node} controller={controller} />
+						{spec.name === "className" && theme.kind === "failed" ? (
+							<div>
+								<PropField spec={spec} node={node} controller={controller} />
+								<span style={styles.hint}>
+									Tailwind tokens are unavailable: {theme.message}
+								</span>
+							</div>
+						) : (
+							<PropField spec={spec} node={node} controller={controller} />
+						)}
 					</Fragment>
 				),
 			)}

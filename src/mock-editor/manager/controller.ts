@@ -121,7 +121,7 @@ export function createController(channel: Channel) {
 				.map((component) => component.name),
 			tailwind:
 				state.catalog.kind === "loaded" &&
-				state.catalog.catalog.tokens !== null,
+				state.catalog.catalog.theme.kind === "loaded",
 		};
 		channel.emit(canvasStateEvent, JSON.stringify(canvasState));
 	};

@@ -14,6 +14,7 @@ import {
 	type ResponseMessage,
 	requestEvent,
 	responseEvent,
+	type ThemeTokens,
 	type WriteMockResult,
 } from "../protocol.ts";
 import { elementFromCatalog, isContainer, matchNodeIds } from "../tree.ts";
@@ -193,7 +194,7 @@ export function createHandlers(options: HandlerOptions): Handlers {
 		catalog: async () => ({
 			components: await loadCatalog(),
 			writableDirectories: options.writableDirectories,
-			tokens: options.tailwind ? await options.tailwind.tokens() : null,
+			theme: await themeTokens(options.tailwind),
 		}),
 
 		readMock: async ({ path }) =>
@@ -276,6 +277,21 @@ export function createHandlers(options: HandlerOptions): Handlers {
 			return { css: await options.tailwind.classCss(classes) };
 		},
 	};
+}
+
+/** A theme that fails to load costs the style fields, not the palette. */
+async function themeTokens(
+	tailwind: Tailwind | undefined,
+): Promise<ThemeTokens> {
+	if (!tailwind) return { kind: "none" };
+	try {
+		return { kind: "loaded", tokens: await tailwind.tokens() };
+	} catch (error) {
+		return {
+			kind: "failed",
+			message: error instanceof Error ? error.message : String(error),
+		};
+	}
 }
 
 const componentNamed = (

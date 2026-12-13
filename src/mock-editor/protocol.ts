@@ -35,12 +35,17 @@ export type Catalog = {
 	readonly components: readonly CatalogComponent[];
 	/** Directories, relative to the project root, whose stories the editor may write. */
 	readonly writableDirectories: readonly string[];
-	/**
-	 * The tokens of the project's Tailwind theme, or null when the preset names no theme and a
-	 * `className` is edited as a plain string.
-	 */
-	readonly tokens: Tokens | null;
+	readonly theme: ThemeTokens;
 };
+
+/**
+ * The tokens of the project's Tailwind theme. Without a theme, or when the theme fails to load, a
+ * `className` is edited as a plain string; a failure keeps the reason to show beside it.
+ */
+export type ThemeTokens =
+	| { readonly kind: "none" }
+	| { readonly kind: "loaded"; readonly tokens: Tokens }
+	| { readonly kind: "failed"; readonly message: string };
 
 export type ReadMockResult = {
 	readonly file: MockFile;
