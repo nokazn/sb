@@ -1,0 +1,59 @@
+@import "tailwindcss" source(none);
+@source "./components";
+@source "../mocks";
+@source "../.storybook";
+
+@theme {
+	--color-primary: var(--color-blue-600);
+	--color-secondary: var(--color-slate-500);
+	--color-danger: var(--color-red-600);
+	--color-accent: #f59e0b;
+	--color-surface: #f8fafc;
+	--radius-card: 0.5rem;
+}
+
+/*
+ * The components' own looks live in the components layer, so a utility in a `className` from a
+ * mock always overrides them, whatever order Tailwind writes the two in.
+ */
+@layer components {
+	.button {
+		@apply rounded-md px-3 py-1.5 text-white disabled:opacity-50;
+	}
+	.button-primary {
+		@apply bg-primary;
+	}
+	.button-secondary {
+		@apply bg-secondary;
+	}
+	.button-danger {
+		@apply bg-danger;
+	}
+	.card {
+		@apply rounded-card border border-slate-300 p-3;
+	}
+	.card-elevated {
+		@apply shadow-md;
+	}
+	.card-title {
+		@apply mb-2 font-semibold;
+	}
+	.stack {
+		@apply flex gap-(--stack-gap) p-2;
+	}
+	.stack-vertical {
+		@apply flex-col;
+	}
+	.stack-horizontal {
+		@apply flex-row;
+	}
+	.text-size-sm {
+		@apply text-xs;
+	}
+	.text-size-md {
+		@apply text-sm;
+	}
+	.text-size-lg {
+		@apply text-xl;
+	}
+}

@@ -1,0 +1,177 @@
+{
+	"components-button": {
+		"id": "components-button",
+		"name": "Button",
+		"path": "./src/components/Button.stories.tsx",
+		"jsDocTags": {},
+		"argTypes": {
+			"label": {
+				"name": "label",
+				"type": {
+					"required": true,
+					"name": "string"
+				}
+			},
+			"variant": {
+				"name": "variant",
+				"type": {
+					"required": false,
+					"raw": "\"danger\" | \"primary\" | \"secondary\"",
+					"name": "enum",
+					"value": ["danger", "primary", "secondary"]
+				}
+			},
+			"disabled": {
+				"name": "disabled",
+				"type": {
+					"required": false,
+					"name": "boolean"
+				}
+			},
+			"onClick": {
+				"name": "onClick",
+				"type": {
+					"required": false,
+					"name": "function",
+					"value": "() => void"
+				}
+			}
+		},
+		"reactComponentMeta": {
+			"displayName": "Button",
+			"exportName": "Button",
+			"filePath": "<root>/src/components/Button.tsx"
+		}
+	},
+	"components-card": {
+		"id": "components-card",
+		"name": "Card",
+		"path": "./src/components/Card.stories.tsx",
+		"jsDocTags": {},
+		"argTypes": {
+			"title": {
+				"name": "title",
+				"type": {
+					"required": true,
+					"name": "string"
+				}
+			},
+			"elevated": {
+				"name": "elevated",
+				"type": {
+					"required": false,
+					"name": "boolean"
+				}
+			},
+			"children": {
+				"name": "children",
+				"type": {
+					"required": false,
+					"name": "other",
+					"value": "ReactNode"
+				}
+			}
+		},
+		"reactComponentMeta": {
+			"displayName": "Card",
+			"exportName": "Card",
+			"filePath": "<root>/src/components/Card.tsx"
+		}
+	},
+	"components-stack": {
+		"id": "components-stack",
+		"name": "Stack",
+		"path": "./src/components/Stack.stories.tsx",
+		"jsDocTags": {},
+		"argTypes": {
+			"direction": {
+				"name": "direction",
+				"type": {
+					"required": false,
+					"raw": "\"vertical\" | \"horizontal\"",
+					"name": "enum",
+					"value": ["vertical", "horizontal"]
+				}
+			},
+			"gap": {
+				"name": "gap",
+				"type": {
+					"required": false,
+					"name": "number"
+				}
+			},
+			"children": {
+				"name": "children",
+				"type": {
+					"required": false,
+					"name": "other",
+					"value": "ReactNode"
+				}
+			}
+		},
+		"reactComponentMeta": {
+			"displayName": "Stack",
+			"exportName": "Stack",
+			"filePath": "<root>/src/components/Stack.tsx"
+		}
+	},
+	"components-text": {
+		"id": "components-text",
+		"name": "Text",
+		"path": "./src/components/Text.stories.tsx",
+		"jsDocTags": {},
+		"argTypes": {
+			"children": {
+				"name": "children",
+				"type": {
+					"required": true,
+					"name": "string"
+				}
+			},
+			"size": {
+				"name": "size",
+				"type": {
+					"required": false,
+					"raw": "\"lg\" | \"md\" | \"sm\"",
+					"name": "enum",
+					"value": ["lg", "md", "sm"]
+				}
+			}
+		},
+		"reactComponentMeta": {
+			"displayName": "Text",
+			"exportName": "Text",
+			"filePath": "<root>/src/components/Text.tsx"
+		}
+	},
+	"mocks-dashboard": {
+		"id": "mocks-dashboard",
+		"name": "Dashboard",
+		"path": "./mocks/Dashboard.stories.tsx",
+		"jsDocTags": {},
+		"error": {
+			"name": "No component found",
+			"message": "We could not detect the component from your story file. Specify meta.component."
+		}
+	},
+	"mocks-login": {
+		"id": "mocks-login",
+		"name": "Login",
+		"path": "./mocks/Login.stories.tsx",
+		"jsDocTags": {},
+		"error": {
+			"name": "No component found",
+			"message": "We could not detect the component from your story file. Specify meta.component."
+		}
+	},
+	"mocks-settings": {
+		"id": "mocks-settings",
+		"name": "Settings",
+		"path": "./mocks/Settings.stories.tsx",
+		"jsDocTags": {},
+		"error": {
+			"name": "No component found",
+			"message": "We could not detect the component from your story file. Specify meta.component."
+		}
+	}
+}
