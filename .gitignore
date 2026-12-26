@@ -1,4 +1,8 @@
-node_modules/
-.direnv/
-e2e-output/
+.direnv
+node_modules
+
+/.cache
+/build
+.env
 *.log
+/e2e-output

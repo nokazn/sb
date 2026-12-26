@@ -1,0 +1,28 @@
+tree-root-file = "treefmt.toml"
+
+[formatter.nix]
+command = "nixfmt"
+options = []
+includes = ["*.nix"]
+excludes = []
+
+[formatter.oxfmt]
+command = "pnpm"
+options = ["exec", "oxfmt"]
+includes = [
+  "*.js",
+  "*.jsx",
+  "*.mjs",
+  "*.mjsx",
+  "*.ts",
+  "*.tsx",
+  "*.mts",
+  "*.mtsx",
+  "*.json",
+  "*.jsonc",
+  "*.md",
+  "*.toml",
+  "*.yaml",
+  "*.yml",
+]
+excludes = ["pnpm-lock.yaml"]
