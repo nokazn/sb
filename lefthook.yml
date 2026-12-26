@@ -1,0 +1,17 @@
+pre-commit:
+  jobs:
+    - name: format
+      run: treefmt {staged_files}
+      stage_fixed: true
+
+pre-push:
+  parallel: true
+  jobs:
+    - name: lint
+      only:
+        - run: git ls-files | grep -qE '\.[cm]?[jt]sx?$'
+      run: pnpm lint
+    - name: type-check
+      only:
+        - run: git ls-files | grep -qE '\.[cm]?tsx?$'
+      run: pnpm typecheck
