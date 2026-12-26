@@ -89,7 +89,7 @@
   },
   "overrides": [
     {
-      "files": ["**/*.stories.{ts,tsx}", "**/*.config.ts", ".storybook/**"],
+      "files": ["**/*.stories.{ts,tsx}", "**/*.config.{js,cjs,mjs,ts,cts,mts}", ".storybook/**"],
       "rules": {
         "import/no-default-export": "off"
       }
