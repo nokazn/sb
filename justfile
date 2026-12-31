@@ -12,3 +12,12 @@ check-fix:
 
 type-check:
   pnpm exec tsc
+
+test:
+  pnpm exec vitest run
+
+static-check:
+  pnpm static-check
+
+storybook:
+  pnpm exec storybook dev -p 6006

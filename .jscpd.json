@@ -1,0 +1,4 @@
+{
+  "format": ["typescript", "tsx", "javascript", "jsx", "css"],
+  "exitCode": 1
+}

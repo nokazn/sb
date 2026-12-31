@@ -16,5 +16,6 @@
     "noEmit": true,
     "skipLibCheck": true
   },
+  "include": ["**/*", ".storybook/**/*"],
   "exclude": ["node_modules", "e2e-output"]
 }
