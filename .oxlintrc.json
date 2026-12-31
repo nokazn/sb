@@ -83,7 +83,6 @@
     "import/no-default-export": "error",
     "import/no-mutable-exports": "error",
     "import/no-named-default": "error",
-    "import/no-relative-parent-imports": "error",
     "import/no-unassigned-import": [
       "error",
       {
