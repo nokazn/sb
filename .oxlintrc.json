@@ -1,10 +1,182 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["typescript", "unicorn", "oxc"],
+  "plugins": ["typescript", "unicorn", "oxc", "import", "promise", "react", "jsx-a11y", "vitest"],
+  "jsPlugins": [
+    {
+      "name": "eslint-js",
+      "specifier": "oxlint-plugin-eslint"
+    }
+  ],
   "categories": {
-    "correctness": "error"
+    "correctness": "error",
+    "suspicious": "error",
+    "perf": "error"
+  },
+  "options": {
+    "typeAware": true
   },
   "env": {
     "builtin": true
-  }
+  },
+  "rules": {
+    "eslint-js/no-restricted-syntax": [
+      "error",
+      {
+        "selector": "ForInStatement",
+        "message": "Use `for...of` with `Object.keys()` or `Object.entries()`."
+      },
+      {
+        "selector": "VariableDeclarator > FunctionExpression[generator=false]",
+        "message": "Use an arrow function."
+      }
+    ],
+    "eslint/complexity": [
+      "error",
+      {
+        "max": 10
+      }
+    ],
+    "eslint/default-case": "error",
+    "eslint/default-case-last": "error",
+    "eslint/eqeqeq": "error",
+    "eslint/func-style": ["error", "expression"],
+    "eslint/max-params": "error",
+    "eslint/no-await-in-loop": "off",
+    "eslint/no-div-regex": "error",
+    "eslint/no-empty": "error",
+    "eslint/no-implicit-coercion": "error",
+    "eslint/no-implicit-globals": "error",
+    "eslint/no-magic-numbers": [
+      "error",
+      {
+        "ignore": [-1, 0, 1, 2]
+      }
+    ],
+    "eslint/no-multi-assign": "error",
+    "eslint/no-multi-str": "error",
+    "eslint/no-new-func": "error",
+    "eslint/no-param-reassign": "error",
+    "eslint/no-plusplus": "error",
+    "eslint/no-regex-spaces": "error",
+    "eslint/no-return-assign": "error",
+    "eslint/no-script-url": "error",
+    "eslint/no-sequences": "error",
+    "eslint/no-template-curly-in-string": "error",
+    "eslint/no-useless-computed-key": "error",
+    "eslint/no-var": "error",
+    "eslint/no-void": "error",
+    "eslint/prefer-arrow-callback": "error",
+    "eslint/prefer-const": "error",
+    "eslint/prefer-destructuring": "error",
+    "eslint/prefer-rest-params": "error",
+    "eslint/prefer-spread": "error",
+    "eslint/prefer-template": "error",
+    "eslint/sort-imports": [
+      "error",
+      {
+        "ignoreDeclarationSort": true,
+        "ignoreCase": true
+      }
+    ],
+    "import/no-anonymous-default-export": "error",
+    "import/no-cycle": "error",
+    "import/no-default-export": "error",
+    "import/no-mutable-exports": "error",
+    "import/no-named-default": "error",
+    "import/no-unassigned-import": [
+      "error",
+      {
+        "allow": ["**/*.css"]
+      }
+    ],
+    "import/unambiguous": "error",
+    "jsx-a11y/anchor-ambiguous-text": "error",
+    "oxc/bad-bitwise-operator": "error",
+    "oxc/no-barrel-file": "error",
+    "oxc/no-const-enum": "error",
+    "promise/catch-or-return": "error",
+    "promise/no-return-in-finally": "error",
+    "promise/spec-only": "error",
+    "react/button-has-type": "error",
+    "react/function-component-definition": [
+      "error",
+      {
+        "namedComponents": "arrow-function",
+        "unnamedComponents": "arrow-function"
+      }
+    ],
+    "react/hook-use-state": "error",
+    "react/jsx-boolean-value": ["error", "never"],
+    "react/jsx-handler-names": [
+      "error",
+      {
+        "eventHandlerPrefix": "handle",
+        "eventHandlerPropPrefix": "on",
+        "checkLocalVariables": false
+      }
+    ],
+    "react/jsx-no-useless-fragment": "error",
+    "react/jsx-pascal-case": "error",
+    "react/no-clone-element": "error",
+    "react/no-multi-comp": "error",
+    "react/no-react-children": "error",
+    "react/no-unknown-property": "error",
+    "react/only-export-components": "error",
+    "react/prefer-function-component": "error",
+    "react/react-in-jsx-scope": "off",
+    "react/rule-suppression": "error",
+    "react/rules-of-hooks": "error",
+    "react/self-closing-comp": "error",
+    "react/syntax": "error",
+    "react/unsupported-syntax": "error",
+    "typescript/explicit-member-accessibility": "error",
+    "typescript/no-dynamic-delete": "error",
+    "typescript/no-empty-object-type": "error",
+    "typescript/no-explicit-any": "error",
+    "typescript/no-import-type-side-effects": "error",
+    "typescript/no-invalid-void-type": "error",
+    "typescript/no-namespace": "error",
+    "typescript/no-non-null-assertion": "error",
+    "typescript/no-require-imports": "error",
+    "typescript/no-unnecessary-condition": "error",
+    "typescript/no-var-requires": "error",
+    "typescript/use-unknown-in-catch-callback-variable": "error",
+    "unicorn/import-style": "error",
+    "unicorn/no-abusive-eslint-disable": "error",
+    "unicorn/no-array-for-each": "error",
+    "unicorn/no-document-cookie": "error",
+    "unicorn/no-length-as-slice-end": "error",
+    "unicorn/no-magic-array-flat-depth": "error",
+    "unicorn/prefer-modern-math-apis": "error",
+    "unicorn/prefer-module": "error",
+    "unicorn/prefer-node-protocol": "error",
+    "unicorn/prefer-number-properties": "error",
+    "vitest/consistent-test-it": [
+      "error",
+      {
+        "fn": "test",
+        "withinDescribe": "test"
+      }
+    ]
+  },
+  "overrides": [
+    {
+      "files": ["**/*.stories.{ts,tsx}", "**/*.config.{js,cjs,mjs,ts,cts,mts}", ".storybook/**"],
+      "rules": {
+        "import/no-default-export": "off"
+      }
+    },
+    {
+      "files": ["**/*.{test,spec}.{js,jsx,cjs,mjs,ts,tsx,cts,mts}"],
+      "rules": {
+        "eslint/no-magic-numbers": "off"
+      }
+    },
+    {
+      "files": ["**/*.d.ts", "**/*.{cjs,cts}"],
+      "rules": {
+        "import/unambiguous": "off"
+      }
+    }
+  ]
 }

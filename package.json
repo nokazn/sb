@@ -1,6 +1,6 @@
 {
   "name": "sb",
-  "version": "1.0.0",
+  "version": "0.1.0",
   "private": true,
   "description": "",
   "keywords": [],
@@ -17,6 +17,8 @@
   "devDependencies": {
     "oxfmt": "0.83.0",
     "oxlint": "1.98.0",
+    "oxlint-plugin-eslint": "1.98.0",
+    "oxlint-tsgolint": "7.1.2000",
     "typescript": "7.1.2"
   },
   "engines": {
