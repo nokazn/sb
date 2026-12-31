@@ -9,17 +9,33 @@
   "type": "module",
   "main": "index.js",
   "scripts": {
+    "build-storybook": "storybook build",
     "format": "oxfmt .",
+    "format:check": "oxfmt --check .",
+    "jscpd": "jscpd .",
+    "knip": "knip",
     "lint": "oxlint .",
     "lint:fix": "oxlint . --fix",
+    "storybook": "storybook dev -p 6006",
+    "test": "vitest run",
     "typecheck": "tsc"
   },
   "devDependencies": {
+    "@storybook/react-vite": "11.1.0",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "jscpd": "5.4.4",
+    "knip": "6.58.0",
     "oxfmt": "0.83.0",
     "oxlint": "1.98.0",
     "oxlint-plugin-eslint": "1.98.0",
     "oxlint-tsgolint": "7.1.2000",
-    "typescript": "7.1.2"
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "storybook": "11.1.0",
+    "typescript": "7.1.2",
+    "vite": "8.4.6",
+    "vitest": "5.1.2"
   },
   "engines": {
     "node": ">=26"

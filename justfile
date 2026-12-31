@@ -12,3 +12,15 @@ check-fix:
 
 type-check:
   pnpm exec tsc
+
+test:
+  pnpm exec vitest run
+
+unused:
+  pnpm exec knip
+
+duplicates:
+  pnpm exec jscpd .
+
+storybook:
+  pnpm exec storybook dev -p 6006
