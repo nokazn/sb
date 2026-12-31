@@ -10,5 +10,5 @@ check:
 check-fix:
   pnpm exec oxlint --fix
 
-typecheck:
+type-check:
   pnpm exec tsc
