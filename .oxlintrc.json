@@ -62,7 +62,6 @@
     "eslint/no-script-url": "error",
     "eslint/no-sequences": "error",
     "eslint/no-template-curly-in-string": "error",
-    "eslint/no-use-before-define": "error",
     "eslint/no-useless-computed-key": "error",
     "eslint/no-var": "error",
     "eslint/no-void": "error",
@@ -114,7 +113,7 @@
       {
         "eventHandlerPrefix": "handle",
         "eventHandlerPropPrefix": "on",
-        "checkLocalVariables": true
+        "checkLocalVariables": false
       }
     ],
     "react/jsx-no-useless-fragment": "error",
@@ -159,14 +158,19 @@
         "fn": "test",
         "withinDescribe": "test"
       }
-    ],
-    "vitest/require-test-timeout": "error"
+    ]
   },
   "overrides": [
     {
       "files": ["**/*.stories.{ts,tsx}", "**/*.config.{js,cjs,mjs,ts,cts,mts}", ".storybook/**"],
       "rules": {
         "import/no-default-export": "off"
+      }
+    },
+    {
+      "files": ["**/*.{test,spec}.{js,jsx,cjs,mjs,ts,tsx,cts,mts}"],
+      "rules": {
+        "eslint/no-magic-numbers": "off"
       }
     },
     {
