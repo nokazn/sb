@@ -14,4 +14,4 @@ pre-push:
     - name: type-check
       only:
         - run: git ls-files | grep -qE '\.[cm]?tsx?$'
-      run: pnpm typecheck
+      run: pnpm type-check

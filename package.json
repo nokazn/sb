@@ -18,7 +18,7 @@
     "lint:fix": "oxlint . --fix",
     "storybook": "storybook dev -p 6006",
     "test": "vitest run",
-    "typecheck": "tsc"
+    "type-check": "tsc"
   },
   "devDependencies": {
     "@storybook/react-vite": "11.1.0",
