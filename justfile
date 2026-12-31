@@ -16,11 +16,8 @@ type-check:
 test:
   pnpm exec vitest run
 
-unused:
-  pnpm exec knip
-
-duplicates:
-  pnpm exec jscpd .
+static-check:
+  pnpm static-check
 
 storybook:
   pnpm exec storybook dev -p 6006
