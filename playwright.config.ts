@@ -14,6 +14,10 @@ export default defineConfig({
     baseURL: url,
     trace: isCI ? "retain-on-failure" : "off",
   },
+  projects: [
+    { name: "warm-up", testMatch: "*.setup.ts" },
+    { name: "chromium", dependencies: ["warm-up"] },
+  ],
   webServer: {
     command: `pnpm exec storybook dev --ci --no-open --exact-port --port ${port}`,
     url: `${url}/index.json`,
