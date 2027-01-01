@@ -16,6 +16,9 @@ type-check:
 test:
   pnpm exec vitest run
 
+test-e2e:
+  pnpm exec playwright test
+
 static-check:
   pnpm static-check
 

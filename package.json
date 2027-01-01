@@ -19,12 +19,18 @@
     "static-check:dead-code": "knip",
     "storybook": "storybook dev -p 6006",
     "test": "vitest run",
+    "test:e2e": "playwright test",
     "type-check": "tsc"
   },
   "devDependencies": {
+    "@playwright/test": "1.63.0",
     "@storybook/react-vite": "11.1.0",
+    "@tailwindcss/vite": "4.3.5",
+    "@types/node": "26.6.12",
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
+    "class-variance-authority": "0.7.1",
+    "clsx": "2.1.1",
     "concurrently": "10.1.0",
     "jscpd": "5.4.4",
     "knip": "6.58.0",
@@ -35,6 +41,8 @@
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "storybook": "11.1.0",
+    "tailwind-merge": "3.7.3",
+    "tailwindcss": "4.3.5",
     "typescript": "7.1.2",
     "vite": "8.4.6",
     "vitest": "5.1.2"
