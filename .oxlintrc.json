@@ -177,6 +177,32 @@
       "rules": {
         "import/unambiguous": "off"
       }
+    },
+    {
+      "files": ["src/core/**"],
+      "rules": {
+        "eslint/no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": [
+                  "react",
+                  "react/*",
+                  "react-dom",
+                  "react-dom/*",
+                  "storybook",
+                  "storybook/*",
+                  "@storybook/*",
+                  "**/react/**",
+                  "**/storybook/**"
+                ],
+                "message": "`src/core` must not depend on React or Storybook."
+              }
+            ]
+          }
+        ]
+      }
     }
   ]
 }
