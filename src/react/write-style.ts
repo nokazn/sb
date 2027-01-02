@@ -1,7 +1,7 @@
 import { MagicString } from "magic-string";
 
 import type { ClassEffect, ClassStyles } from "../core/style/class-styles.ts";
-import { isCoveredBy, type StyleProperty } from "../core/style/style-property.ts";
+import { isCoveredBy, isPartOfAnother, type StyleProperty } from "../core/style/style-property.ts";
 import { type ClassList, findClassNameAttribute, readClassLists } from "./class-lists.ts";
 import { attributeInsertionPoint, hostElements, parseJsx } from "./parse-jsx.ts";
 
@@ -94,19 +94,14 @@ const classesIn = (
 const covers = ({ effect }: ClassInList, property: StyleProperty) =>
   effect !== undefined && isCoveredBy(property, effect.properties);
 
-/** Whether the list ends in the start of a class that a value completes, as in `p-${size}`. */
-const endsInStartOf = (
-  choices: ReadonlySet<string>,
+/** The start of a class that a value completes, as `p-` in `p-${size}`, at the end of the list. */
+const unfinishedClass = (
   source: string,
-  { list, classes }: { list: ClassList; classes: readonly ClassInList[] },
-) => {
+  { partial, end }: ClassList,
+  classes: readonly ClassInList[],
+): string | undefined => {
   const last = classes.at(-1);
-  return (
-    list.partial === true &&
-    last?.end === list.end &&
-    source.startsWith("${", list.end) &&
-    [...choices].some((choice) => choice.startsWith(last.name))
-  );
+  return partial && last?.end === end && source.startsWith("${", end) ? last.name : undefined;
 };
 
 const useOf = (
@@ -123,9 +118,10 @@ const useOf = (
   if (classes.some((name) => name.effect?.isModified && covers(name, property))) {
     return { ...use, obstacle: unsupportedReason.modifiedClass };
   }
+  const unfinished = unfinishedClass(source, list, classes);
   const isComputed =
     (list.partial && setting.length > 0) ||
-    endsInStartOf(styles.classesOf(property), source, { list, classes });
+    (unfinished !== undefined && styles.canStartClassOf(property, unfinished));
   return { ...use, obstacle: isComputed ? unsupportedReason.computedClassName : undefined };
 };
 
@@ -133,20 +129,23 @@ const isAlwaysOn = ({ list }: ListUse) => list.conditions.length === 0;
 
 /**
  * The list for a class that no list has yet. `tailwind-merge` drops a class when a broader one
- * follows it, so the class goes as far back as it can when there is a broader one.
+ * follows it, and some parts of `className` cannot be read, so a narrow class goes to the last list.
  */
-const listToAddTo = (uses: readonly ListUse[]): ListUse | undefined => {
+const listToAddTo = (uses: readonly ListUse[], property: StyleProperty): ListUse | undefined => {
   const open = uses.filter((use) => isAlwaysOn(use) && !use.list.partial);
-  return uses.some(({ broader }) => broader) ? open.at(-1) : open[0];
+  return isPartOfAnother(property) || uses.some(({ broader }) => broader) ? open.at(-1) : open[0];
 };
 
 /** The lists the class can go to. More than one, or one that is not always on, needs a choice. */
-const candidatesOf = (uses: readonly ListUse[], chosen: number | undefined): readonly ListUse[] => {
+const candidatesOf = (
+  uses: readonly ListUse[],
+  { property, list: chosen }: StyleEdit,
+): readonly ListUse[] => {
   if (chosen !== undefined) {
     return uses.filter(({ list }) => list.start === chosen && !list.partial).slice(0, 1);
   }
   const setting = uses.filter((use) => use.setting.length > 0 || use.obstacle);
-  const added = setting.some(isAlwaysOn) ? undefined : listToAddTo(uses);
+  const added = setting.some(isAlwaysOn) ? undefined : listToAddTo(uses, property);
   const candidates = added ? [...setting, added] : setting;
   // A `cva()` that is called twice gives the same list twice.
   return [...new Map(candidates.map((use) => [use.list.start, use])).values()];
@@ -221,14 +220,14 @@ const obstacleTo = (uses: readonly ListUse[], chosen: ListUse | undefined) =>
 const writeToClassName = (
   source: string,
   uses: readonly ListUse[],
-  { property, className, list: chosen }: StyleEdit,
+  edit: StyleEdit,
 ): StyleWriteResult => {
-  const candidates = candidatesOf(uses, chosen);
+  const candidates = candidatesOf(uses, edit);
   const [target, ...others] = candidates;
   if (!target) {
     return unsupported(unsupportedReason.computedClassName);
   }
-  const isChosen = chosen !== undefined;
+  const isChosen = edit.list !== undefined;
   const obstacle = obstacleTo(uses, isChosen ? target : undefined);
   if (obstacle) {
     return unsupported(obstacle);
@@ -240,7 +239,7 @@ const writeToClassName = (
   if (!isChosen && (others.length > 0 || !isAlwaysOn(target))) {
     return ambiguous;
   }
-  const hidden = coverageOf(uses, target, property);
+  const hidden = coverageOf(uses, target, edit.property);
   if (hidden === coverage.always) {
     return unsupported(unsupportedReason.coveredClass);
   }
@@ -248,7 +247,7 @@ const writeToClassName = (
     return ambiguous;
   }
   const edited = new MagicString(source);
-  writeToList(edited, target, className);
+  writeToList(edited, target, edit.className);
   return written(edited);
 };
 

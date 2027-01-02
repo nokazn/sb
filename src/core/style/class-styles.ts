@@ -17,6 +17,8 @@ export type ClassEffect = {
 export type ClassStyles = {
   /** The classes that give the property one of the design tokens. */
   readonly classesOf: (property: StyleProperty) => ReadonlySet<string>;
+  /** Whether the text, as `p-` in `p-${size}`, can be the start of a class for the property. */
+  readonly canStartClassOf: (property: StyleProperty, text: string) => boolean;
   /** `undefined` for a class that is unknown, or that applies in some states only, as `hover:p-2`. */
   readonly effectOf: (className: string) => ClassEffect | undefined;
 };

@@ -1,8 +1,12 @@
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+
 import { expect, test } from "vitest";
 
 import { loadTailwindStyles } from "./tailwind.ts";
 
-const styles = await loadTailwindStyles("examples/styles.css");
+const base = path.resolve("examples");
+const styles = await loadTailwindStyles(await readFile("examples/styles.css", "utf8"), base);
 
 test.each([
   ["bg-primary", "background-color"],
@@ -57,4 +61,23 @@ test("the classes of a property come from the theme", () => {
   expect(radii).not.toContain("rounded-t-card");
   expect(styles.classesOf("background-color")).toContain("bg-primary");
   expect(styles.classesOf("padding")).not.toContain("sr-only");
+});
+
+test.each(["p-", "p-[", "p-("])("%s can start a class of the padding", (text) => {
+  expect(styles.canStartClassOf("padding", text)).toBe(true);
+  expect(styles.canStartClassOf("padding-inline", text)).toBe(false);
+});
+
+test("a utility of the project with styles for other states is not a plain value", async () => {
+  const project = await loadTailwindStyles(
+    `@import "tailwindcss" source(none);
+    @utility link { color: blue; &:hover { color: red; } }
+    @utility panel { padding: 1rem; --panel-gap: 1rem; }
+    @utility roomy { padding: 3rem; }`,
+    base,
+  );
+  expect(project.effectOf("link")?.property).toBeUndefined();
+  expect(project.effectOf("panel")?.property).toBeUndefined();
+  expect(project.effectOf("roomy")?.property).toBe("padding");
+  expect(project.classesOf("color")).not.toContain("link");
 });

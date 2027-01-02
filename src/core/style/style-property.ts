@@ -60,3 +60,7 @@ export const isCoveredBy = (property: StyleProperty, declared: Iterable<string>)
   const set = new Set([...declared].flatMap(longhandsOf));
   return longhandsOf(property).every((longhand) => set.has(longhand));
 };
+
+/** Whether another property that the editor changes sets this one too, as `padding` does for `padding-inline`. */
+export const isPartOfAnother = (property: StyleProperty): boolean =>
+  styleProperties.some((other) => other !== property && isCoveredBy(property, [other]));
