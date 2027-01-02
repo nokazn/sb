@@ -2,24 +2,22 @@ import { readFile } from "node:fs/promises";
 
 import { describe, expect, test } from "vitest";
 
-import type { TokenNames } from "../core/style.ts";
-import { type StyleEdit, writeStyle } from "./write-style.ts";
+import { loadTailwindStyles } from "../core/style/tailwind.ts";
+import { type StyleEdit, styleWriteKind, unsupportedReason, writeStyle } from "./write-style.ts";
 
-const tokens: TokenNames = {
-  color: new Set(["primary", "danger", "surface"]),
-  spacing: new Set(["2", "3", "4", "6"]),
-  radius: new Set(["card", "md"]),
-  fontSize: new Set(["sm", "lg"]),
-};
+const styles = await loadTailwindStyles("examples/styles.css");
 
-const padding6 = { property: "padding", token: "6" } as const;
+const padding6 = { property: "padding", className: "p-6" } as const;
+const paddingX6 = { property: "padding-inline", className: "px-6" } as const;
+
+const paddings = { padding: padding6, "padding-inline": paddingX6 };
 
 /** Edits the first `tag` of the source. */
 const edit = (source: string, change: Omit<StyleEdit, "offset">, tag = "<p") =>
   writeStyle(
     { path: "src/Example.tsx", source },
     { ...change, offset: source.indexOf(tag) },
-    tokens,
+    styles,
   );
 
 /** A component whose `<p>` has the given attributes. */
@@ -39,6 +37,7 @@ describe("plain strings", () => {
       ` className="a px-2 "`,
       ` className="p-6 a px-2 "`,
     ],
+    ["a value that is no token of the theme is replaced", ` className="p-5"`, ` className="p-6"`],
     ["an empty string is filled", ` className=""`, ` className="p-6"`],
     [
       "repeated classes of the property become one",
@@ -61,7 +60,7 @@ describe("plain strings", () => {
     ["a missing className is added", ` id="x"`, ` id="x" className="p-6"`],
   ])("%s", (_name, before, after) => {
     expect(edit(component(before), padding6)).toEqual({
-      kind: "written",
+      kind: styleWriteKind.written,
       source: component(after),
     });
   });
@@ -86,7 +85,7 @@ describe("cn() and the like", () => {
     ],
   ])("%s", (_name, before, after) => {
     expect(edit(component(before), padding6)).toEqual({
-      kind: "written",
+      kind: styleWriteKind.written,
       source: component(after),
     });
   });
@@ -100,41 +99,45 @@ describe("cn() and the like", () => {
     (_name, value, condition) => {
       const source = component(` className={${value}}`);
       expect(edit(source, padding6)).toMatchObject({
-        kind: "ambiguous",
+        kind: styleWriteKind.ambiguous,
         lists: [{ conditions: [condition] }, { conditions: [] }],
       });
       expect(edit(source, { ...padding6, list: source.indexOf("p-4") })).toEqual({
-        kind: "written",
+        kind: styleWriteKind.written,
         source: source.replace("p-4", "p-6"),
       });
     },
   );
 
-  test("a narrow class goes last, where no broader one follows it", () => {
+  test("a narrow class goes right after the broader one", () => {
     const source = component(` className={cn("a", "p-4 b", className)}`);
-    expect(edit(source, { property: "paddingX", token: "6" })).toEqual({
-      kind: "written",
-      source: component(` className={cn("a", "p-4 b px-6", className)}`),
+    expect(edit(source, paddingX6)).toEqual({
+      kind: styleWriteKind.written,
+      source: component(` className={cn("a", "p-4 px-6 b", className)}`),
     });
   });
 
   test.each([
     ["px-2 p-4", "p-4 px-6"],
-    ["a px-2 p-4 px-3 b", "a p-4 b px-6"],
+    ["a px-2 p-4 px-3 b", "a p-4 px-6 b"],
+    ["px-2 px-3 p-4", "p-4 px-6"],
+    ["p-4 pl-2", "p-4 px-6 pl-2"],
     ["px-2 p-5", "p-5 px-6"],
     ["p-4 px-2 b", "p-4 px-6 b"],
   ])("a narrow class in %j does not stay before a broader one", (before, after) => {
-    expect(
-      edit(component(` className={cn("${before}")}`), { property: "paddingX", token: "6" }),
-    ).toEqual({ kind: "written", source: component(` className={cn("${after}")}`) });
+    expect(edit(component(` className={cn("${before}")}`), paddingX6)).toEqual({
+      kind: styleWriteKind.written,
+      source: component(` className={cn("${after}")}`),
+    });
   });
 
   test.each([`cn("px-2", "p-4")`, `cn("px-2", "p-5")`, `cn("a", \`p-4 \${on}\`)`])(
     "a narrow class is not written where a broader one follows it in %s",
     (value) => {
-      expect(
-        edit(component(` className={${value}}`), { property: "paddingX", token: "6" }),
-      ).toEqual({ kind: "unsupported", reason: "covered-class" });
+      expect(edit(component(` className={${value}}`), paddingX6)).toEqual({
+        kind: styleWriteKind.unsupported,
+        reason: unsupportedReason.coveredClass,
+      });
     },
   );
 
@@ -143,37 +146,37 @@ describe("cn() and the like", () => {
     (value) => {
       const source = component(` className={cn(${value})}`);
       expect(edit(source, padding6)).toEqual({
-        kind: "written",
+        kind: styleWriteKind.written,
         source: source.replace("p-4", "p-6"),
       });
     },
   );
 
   test("a narrow class is not written under a broader one with !", () => {
-    expect(
-      edit(component(` className={cn("a", "!p-2")}`), { property: "paddingX", token: "6" }),
-    ).toEqual({ kind: "unsupported", reason: "modified-class" });
+    expect(edit(component(` className={cn("a", "!p-2")}`), paddingX6)).toEqual({
+      kind: styleWriteKind.unsupported,
+      reason: unsupportedReason.modifiedClass,
+    });
   });
 
   test("a template string with values takes no class, and the next string does", () => {
     const source = component(` className={cn(\`b \${on}\`, 'a')}`);
     expect(edit(source, padding6)).toEqual({
-      kind: "written",
+      kind: styleWriteKind.written,
       source: component(` className={cn(\`b \${on}\`, 'p-6 a')}`),
     });
   });
 
   test("an object key without quotes gets them when its class changes", () => {
     const source = component(` className={clsx("a", { rounded: on })}`);
-    const radius = new Set(["DEFAULT", "card"]);
     const change = {
-      property: "radius",
-      token: "card",
+      property: "border-radius",
+      className: "rounded-card",
       offset: source.indexOf("<p"),
       list: source.indexOf("rounded"),
     } as const;
-    expect(writeStyle({ path: "src/Example.tsx", source }, change, { ...tokens, radius })).toEqual({
-      kind: "written",
+    expect(writeStyle({ path: "src/Example.tsx", source }, change, styles)).toEqual({
+      kind: styleWriteKind.written,
       source: component(` className={clsx("a", { "rounded-card": on })}`),
     });
   });
@@ -181,7 +184,7 @@ describe("cn() and the like", () => {
   test("a class added to an object key without quotes gets them too", () => {
     const source = component(` className={clsx({ flex: on })}`);
     expect(edit(source, { ...padding6, list: source.indexOf("flex") })).toEqual({
-      kind: "written",
+      kind: styleWriteKind.written,
       source: component(` className={clsx({ "p-6 flex": on })}`),
     });
   });
@@ -190,12 +193,12 @@ describe("cn() and the like", () => {
     const source = component(` className={on ? "p-2" : "p-4"}`);
     const result = edit(source, padding6);
     expect(result).toMatchObject({
-      kind: "ambiguous",
+      kind: styleWriteKind.ambiguous,
       lists: [{ conditions: ["on"] }, { conditions: ["!(on)"] }],
     });
     const list = source.indexOf("p-4");
     expect(edit(source, { ...padding6, list })).toEqual({
-      kind: "written",
+      kind: styleWriteKind.written,
       source: component(` className={on ? "p-2" : "p-6"}`),
     });
   });
@@ -210,17 +213,22 @@ const cvaComponent = (base: string, danger = "bg-danger") =>
 
 describe("cva()", () => {
   test("the base is edited", () => {
-    expect(edit(cvaComponent("rounded-md px-3"), { property: "radius", token: "card" })).toEqual({
-      kind: "written",
+    expect(
+      edit(cvaComponent("rounded-md px-3"), {
+        property: "border-radius",
+        className: "rounded-card",
+      }),
+    ).toEqual({
+      kind: styleWriteKind.written,
       source: cvaComponent("rounded-card px-3"),
     });
   });
 
   test("a property that the variants set needs a choice", () => {
     const source = cvaComponent("px-3");
-    const change = { property: "background", token: "surface" } as const;
+    const change = { property: "background-color", className: "bg-surface" } as const;
     expect(edit(source, change)).toMatchObject({
-      kind: "ambiguous",
+      kind: styleWriteKind.ambiguous,
       lists: [
         { conditions: ["variant: primary"] },
         { conditions: ["variant: danger"] },
@@ -228,7 +236,7 @@ describe("cva()", () => {
       ],
     });
     expect(edit(source, { ...change, list: source.indexOf("bg-danger") })).toEqual({
-      kind: "written",
+      kind: styleWriteKind.written,
       source: cvaComponent("px-3", "bg-surface"),
     });
   });
@@ -239,7 +247,7 @@ describe("cva()", () => {
       `import { cva } from "class-variance-authority";\nconst variants = cva("p-4");\n`,
     );
     expect(edit(source, padding6)).toEqual({
-      kind: "ambiguous",
+      kind: styleWriteKind.ambiguous,
       lists: [expect.objectContaining({ start: source.indexOf("p-4") })],
     });
   });
@@ -250,7 +258,7 @@ describe("cva()", () => {
       `import { cva } from "class-variance-authority";\nconst variants = cva("a", { variants: { size: { s: "p-2", m: "p-4" } } } as const);\n`,
     );
     expect(edit(source, padding6)).toMatchObject({
-      kind: "ambiguous",
+      kind: styleWriteKind.ambiguous,
       lists: [{ conditions: ["size: s"] }, { conditions: ["size: m"] }, { conditions: [] }],
     });
   });
@@ -261,7 +269,7 @@ describe("cva()", () => {
       `import { cva } from "class-variance-authority";\nconst variants = cva("a");\n`,
     );
     expect(edit(source, padding6)).toEqual({
-      kind: "written",
+      kind: styleWriteKind.written,
       source: source.replace("p-4", "p-6"),
     });
   });
@@ -277,70 +285,69 @@ describe("cva()", () => {
 test("a sample component with Windows line endings changes in one class only", async () => {
   const text = await readFile("examples/components/Button.tsx", "utf8");
   const source = text.replaceAll("\n", "\r\n");
-  expect(edit(source, { property: "paddingX", token: "6" }, "<button")).toEqual({
-    kind: "written",
+  expect(edit(source, paddingX6, "<button")).toEqual({
+    kind: styleWriteKind.written,
     source: source.replace("px-3", "px-6"),
   });
 });
 
 test.each([
-  ["computed-class-name", component(" className={className}")],
-  ["computed-class-name", component(' className={other("p-4")}')],
-  ["computed-class-name", component(' className={cn(on && "a")}')],
-  ["computed-class-name", component(` className={cn('a', \`p-4 \${on}\`)}`)],
-  ["computed-class-name", component(` className={cn('a', \`b \${on} p-4\`)}`)],
-  ["computed-class-name", component(` className={cn('a', \`p-\${on}\`)}`)],
-  ["unlisted-class", component(' className="p-5"')],
-  ["covered-class", component(' className="px-3 py-2"')],
-  ["covered-class", component(' className={cn("p-4 px-3", "py-5")}')],
-  ["modified-class", component(' className="!p-5"')],
-  ["modified-class", component(' className="a !p-2"')],
-  ["modified-class", component(' className={cn("a", "p-2!")}')],
-  ["class-name-from-spread", component(" {...props}")],
-  ["syntax-error", "const A = () => <p>;"],
-  ["no-element", "const A = () => <b />;"],
+  [unsupportedReason.computedClassName, component(" className={className}")],
+  [unsupportedReason.computedClassName, component(' className={other("p-4")}')],
+  [unsupportedReason.computedClassName, component(' className={cn(on && "a")}')],
+  [unsupportedReason.computedClassName, component(` className={cn('a', \`p-4 \${on}\`)}`)],
+  [unsupportedReason.computedClassName, component(` className={cn('a', \`b \${on} p-4\`)}`)],
+  [unsupportedReason.computedClassName, component(` className={cn('a', \`p-\${on}\`)}`)],
+  [unsupportedReason.coveredClass, component(' className="px-3 py-2"')],
+  [unsupportedReason.coveredClass, component(' className={cn("p-4 px-3", "py-5")}')],
+  [unsupportedReason.modifiedClass, component(' className="!p-5"')],
+  [unsupportedReason.modifiedClass, component(' className="a !p-2"')],
+  [unsupportedReason.modifiedClass, component(' className={cn("a", "p-2!")}')],
+  [unsupportedReason.classNameFromSpread, component(" {...props}")],
+  [unsupportedReason.syntaxError, "const A = () => <p>;"],
+  [unsupportedReason.noElement, "const A = () => <b />;"],
 ])("%s is reported for %s", (reason, source) => {
-  expect(edit(source, padding6)).toEqual({ kind: "unsupported", reason });
+  expect(edit(source, padding6)).toEqual({ kind: styleWriteKind.unsupported, reason });
 });
 
 test.each([
   ["padding", `"a", on && "px-3 py-2"`],
   ["padding", `"py-2", on ? "px-3 py-1" : "a"`],
-  ["paddingX", `"px-2", on ? "p-4" : "p-3"`],
+  ["padding-inline", `"px-2", on ? "p-4" : "p-3"`],
 ] as const)("%s in cn(%s) is asked about, and the answer is written", (property, value) => {
   const source = component(` className={cn(${value})}`);
   const list = source.indexOf('"') + 1;
-  const change = { property, token: "6" } as const;
+  const change = paddings[property];
   expect(edit(source, change)).toMatchObject({
-    kind: "ambiguous",
+    kind: styleWriteKind.ambiguous,
     lists: [{ start: list, conditions: [] }],
   });
-  expect(edit(source, { ...change, list })).toMatchObject({ kind: "written" });
+  expect(edit(source, { ...change, list })).toMatchObject({ kind: styleWriteKind.written });
 });
 
 test("a choice that a later class always overrides is refused", () => {
   const source = component(` className={cn(on && "p-2", "p-4")}`);
   expect(edit(source, { ...padding6, list: source.indexOf("p-2") })).toEqual({
-    kind: "unsupported",
-    reason: "covered-class",
+    kind: styleWriteKind.unsupported,
+    reason: unsupportedReason.coveredClass,
   });
 });
 
 test.each([
   ["padding", "py-2 pr-8 pl-2"],
   ["padding", "px-2 pt-1 pb-3"],
-  ["paddingX", "ps-2 pe-4"],
+  ["padding-inline", "ps-2 pe-4"],
 ] as const)("%s is refused where single sides set all of it in %j", (property, classes) => {
-  expect(edit(component(` className="${classes}"`), { property, token: "6" })).toEqual({
-    kind: "unsupported",
-    reason: "covered-class",
+  expect(edit(component(` className="${classes}"`), paddings[property])).toEqual({
+    kind: styleWriteKind.unsupported,
+    reason: unsupportedReason.coveredClass,
   });
 });
 
 test("strings inside a template string are read, and only the whole string takes the class", () => {
   const source = component(` className={cn("a", \`b \${on ? "p-2" : "p-4"}\`)}`);
   expect(edit(source, padding6)).toMatchObject({
-    kind: "ambiguous",
+    kind: styleWriteKind.ambiguous,
     lists: [
       { conditions: ["on"], partial: true },
       { conditions: ["!(on)"], partial: true },
@@ -351,22 +358,23 @@ test("strings inside a template string are read, and only the whole string takes
 
 test("a shorthand key is read", () => {
   const source = component(` className={clsx("a", { rounded })}`);
-  const radius = new Set(["DEFAULT", "card"]);
-  const change = { property: "radius", token: "card", offset: source.indexOf("<p") } as const;
-  expect(
-    writeStyle({ path: "src/Example.tsx", source }, change, { ...tokens, radius }),
-  ).toMatchObject({
-    kind: "ambiguous",
+  const change = {
+    property: "border-radius",
+    className: "rounded-card",
+    offset: source.indexOf("<p"),
+  } as const;
+  expect(writeStyle({ path: "src/Example.tsx", source }, change, styles)).toMatchObject({
+    kind: styleWriteKind.ambiguous,
     lists: [{ conditions: ["rounded"], partial: true }, { conditions: [] }],
   });
 });
 
-test.each(["999", "[13px]", "[1px] hidden p-[2px]"])(
-  "the token %s outside the theme is refused",
-  (token) => {
-    expect(edit(component(""), { property: "padding", token })).toEqual({
-      kind: "unsupported",
-      reason: "unknown-token",
+test.each(["p-[13px]", "p-none", "[1px] hidden p-[2px]", "px-6", "sr-only", "bg-primary/50"])(
+  "%s is refused, because it is not a class of the theme for the property",
+  (className) => {
+    expect(edit(component(""), { property: "padding", className })).toEqual({
+      kind: styleWriteKind.unsupported,
+      reason: unsupportedReason.unknownClass,
     });
   },
 );
@@ -374,16 +382,30 @@ test.each(["999", "[13px]", "[1px] hidden p-[2px]"])(
 test("a template string is read in a JavaScript file too", () => {
   const source = component(` className={cn("a", \`b \${on} p-4\`)}`);
   const change = { ...padding6, offset: source.indexOf("<p") };
-  expect(writeStyle({ path: "src/Example.jsx", source }, change, tokens)).toEqual({
-    kind: "unsupported",
-    reason: "computed-class-name",
+  expect(writeStyle({ path: "src/Example.jsx", source }, change, styles)).toEqual({
+    kind: styleWriteKind.unsupported,
+    reason: unsupportedReason.computedClassName,
   });
 });
 
-test("a color with an opacity is not replaced by a plain token", () => {
+test.each([
+  ["gap", "gap-4", "gap-x-2 gap-y-2"],
+  ["border-radius", "rounded-card", "rounded-t-md rounded-b-md"],
+  ["border-color", "border-border", "border-x-danger border-y-danger"],
+] as const)(
+  "%s is refused where narrower classes set all of it",
+  (property, className, classes) => {
+    expect(edit(component(` className="${classes}"`), { property, className })).toEqual({
+      kind: styleWriteKind.unsupported,
+      reason: unsupportedReason.coveredClass,
+    });
+  },
+);
+
+test("a color with an opacity is not replaced by a plain class", () => {
   const source = component(' className="bg-primary/50"');
-  expect(edit(source, { property: "background", token: "surface" })).toEqual({
-    kind: "unsupported",
-    reason: "modified-class",
+  expect(edit(source, { property: "background-color", className: "bg-surface" })).toEqual({
+    kind: styleWriteKind.unsupported,
+    reason: unsupportedReason.modifiedClass,
   });
 });

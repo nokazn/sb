@@ -185,6 +185,12 @@ importers:
 
   .:
     dependencies:
+      '@tailwindcss/node':
+        specifier: 4.3.5
+        version: 4.3.5
+      csstype:
+        specifier: 3.2.4
+        version: 3.2.4
       magic-string:
         specifier: 1.5.4
         version: 1.5.4

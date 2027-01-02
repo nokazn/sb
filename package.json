@@ -23,6 +23,8 @@
     "type-check": "tsc"
   },
   "dependencies": {
+    "@tailwindcss/node": "4.3.5",
+    "csstype": "3.2.4",
     "magic-string": "1.5.4",
     "oxc-parser": "0.165.1"
   },

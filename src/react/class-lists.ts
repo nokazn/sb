@@ -5,11 +5,16 @@ import type {
   ConditionalExpression,
   Expression,
   JSXAttribute,
+  JSXAttributeItem,
   JSXOpeningElement,
   LogicalExpression,
   ObjectExpression,
+  ObjectPropertyKind,
   Program,
+  Statement,
   TemplateLiteral,
+  VariableDeclaration,
+  VariableDeclarator,
 } from "oxc-parser";
 
 /** A string in the code that holds classes. */
@@ -29,6 +34,20 @@ export type ClassList = {
 const joinFunctions = new Set(["classNames", "clsx", "cn", "cx", "twJoin", "twMerge"]);
 
 const cvaModule = "class-variance-authority";
+const cvaFunction = "cva";
+
+/** The names under which `cva()` takes classes for a variant or from a caller. */
+const classProps = { class: "class", className: "className" } as const;
+
+const logicalOperator = {
+  and: "&&",
+  nullish: "??",
+} as const satisfies Record<string, LogicalExpression["operator"]>;
+
+const declarationKind = { const: "const" } as const satisfies Record<
+  string,
+  VariableDeclaration["kind"]
+>;
 
 type Context = {
   readonly source: string;
@@ -46,32 +65,33 @@ const isCallOf = (node: Expression | null, names: ReadonlySet<string>): node is 
   node.callee.type === "Identifier" &&
   names.has(node.callee.name);
 
-const cvaImportNames = (program: Program): ReadonlySet<string> =>
-  new Set(
-    program.body
-      .filter((node) => node.type === "ImportDeclaration")
-      .filter((node) => node.source.value === cvaModule)
-      .flatMap((node) => node.specifiers)
-      .filter((node) => node.type === "ImportSpecifier")
-      .filter(({ imported }) => imported.type === "Identifier" && imported.name === "cva")
-      .map(({ local }) => local.name),
-  );
+const cvaNamesIn = (node: Statement): readonly string[] =>
+  node.type === "ImportDeclaration" && node.source.value === cvaModule
+    ? node.specifiers.flatMap((specifier) =>
+        specifier.type === "ImportSpecifier" &&
+        specifier.imported.type === "Identifier" &&
+        specifier.imported.name === cvaFunction
+          ? [specifier.local.name]
+          : [],
+      )
+    : [];
 
-const findCvaCalls = (program: Program): ReadonlyMap<string, CallExpression> => {
-  const names = cvaImportNames(program);
-  const calls = new Map<string, CallExpression>();
-  for (const statement of program.body) {
-    const declaration =
-      statement.type === "ExportNamedDeclaration" ? statement.declaration : statement;
-    if (declaration?.type === "VariableDeclaration" && declaration.kind === "const") {
-      for (const { id, init } of declaration.declarations) {
-        if (id.type === "Identifier" && isCallOf(init, names)) {
-          calls.set(id.name, init);
-        }
-      }
-    }
-  }
-  return calls;
+const constantsIn = (node: Statement): readonly VariableDeclarator[] => {
+  const declaration = node.type === "ExportNamedDeclaration" ? node.declaration : node;
+  return declaration?.type === "VariableDeclaration" && declaration.kind === declarationKind.const
+    ? declaration.declarations
+    : [];
+};
+
+const findCvaCalls = ({ body }: Program): ReadonlyMap<string, CallExpression> => {
+  const names = new Set(body.flatMap(cvaNamesIn));
+  return new Map(
+    body
+      .flatMap(constantsIn)
+      .flatMap(({ id, init }) =>
+        id.type === "Identifier" && isCallOf(init, names) ? [[id.name, init] as const] : [],
+      ),
+  );
 };
 
 /** The value without the TypeScript around it, as in `"p-4" as const`. */
@@ -82,24 +102,25 @@ const withoutTypes = (value: Value | undefined): Value | undefined =>
     ? withoutTypes(value.expression)
     : value;
 
+const entryOf = (property: ObjectPropertyKind): readonly (readonly [string, Expression])[] => {
+  if (property.type !== "Property" || property.computed) {
+    return [];
+  }
+  const { key, value } = property;
+  if (key.type === "Identifier") {
+    return [[key.name, value]];
+  }
+  return key.type === "Literal" ? [[String(key.value), value]] : [];
+};
+
 /** The properties of an object literal whose names are written out, by name. */
 const propertiesOf = (value: Value | undefined): ReadonlyMap<string, Expression> => {
   const object = withoutTypes(value);
-  const properties = new Map<string, Expression>();
-  if (object?.type === "ObjectExpression") {
-    for (const property of object.properties) {
-      if (property.type === "Property" && !property.computed) {
-        const { key } = property;
-        if (key.type === "Identifier") {
-          properties.set(key.name, property.value);
-        } else if (key.type === "Literal") {
-          properties.set(String(key.value), property.value);
-        }
-      }
-    }
-  }
-  return properties;
+  return new Map(object?.type === "ObjectExpression" ? object.properties.flatMap(entryOf) : []);
 };
+
+const classIn = (properties: ReadonlyMap<string, Expression>): Expression | undefined =>
+  properties.get(classProps.class) ?? properties.get(classProps.className);
 
 /** The class lists of `{ "shadow-md": elevated }`, where the keys are the classes. */
 const readKeys = (
@@ -136,14 +157,10 @@ const readCva = (
   const compounds = (compound?.type === "ArrayExpression" ? compound.elements : []).flatMap(
     (element) => {
       const properties = propertiesOf(element ?? undefined);
-      const selectors = [...properties]
-        .filter(([name]) => name !== "class" && name !== "className")
-        .map(([name, value]) => `${name}: ${textOf(context, value)}`);
-      return readValue(
-        properties.get("class") ?? properties.get("className"),
-        [...conditions, ...selectors],
-        context,
+      const selectors = [...properties].flatMap(([name, value]) =>
+        Object.hasOwn(classProps, name) ? [] : [`${name}: ${textOf(context, value)}`],
       );
+      return readValue(classIn(properties), [...conditions, ...selectors], context);
     },
   );
   return [...readValue(base, conditions, context), ...variants, ...compounds];
@@ -163,10 +180,7 @@ const readCall = (
     return [];
   }
   const props = propertiesOf(call.arguments[0]);
-  return [
-    ...readCva(cva, conditions, context),
-    ...readValue(props.get("class") ?? props.get("className"), conditions, context),
-  ];
+  return [...readCva(cva, conditions, context), ...readValue(classIn(props), conditions, context)];
 };
 
 const readLogical = (
@@ -175,10 +189,11 @@ const readLogical = (
   context: Context,
 ): readonly ClassList[] => {
   const condition = textOf(context, left);
-  if (operator === "&&") {
+  if (operator === logicalOperator.and) {
     return readValue(right, [...conditions, condition], context);
   }
-  const fallback = operator === "??" ? `(${condition}) == null` : `!(${condition})`;
+  const fallback =
+    operator === logicalOperator.nullish ? `(${condition}) == null` : `!(${condition})`;
   return [
     ...readValue(left, conditions, context),
     ...readValue(right, [...conditions, fallback], context),
@@ -265,10 +280,14 @@ const readValue = (
   }
 };
 
-export const findClassNameAttribute = (element: JSXOpeningElement): JSXAttribute | undefined =>
-  element.attributes
-    .filter((attribute) => attribute.type === "JSXAttribute")
-    .findLast(({ name }) => name.type === "JSXIdentifier" && name.name === "className");
+const isClassName = (attribute: JSXAttributeItem): attribute is JSXAttribute =>
+  attribute.type === "JSXAttribute" &&
+  attribute.name.type === "JSXIdentifier" &&
+  attribute.name.name === classProps.className;
+
+export const findClassNameAttribute = ({
+  attributes,
+}: JSXOpeningElement): JSXAttribute | undefined => attributes.findLast(isClassName);
 
 /**
  * The class lists that an element's `className` is made of, in the order of the code: plain
