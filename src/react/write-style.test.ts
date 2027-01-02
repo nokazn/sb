@@ -53,6 +53,11 @@ describe("plain strings", () => {
       ` className={"a \\\n"}`,
       ` className={"p-6 a \\\n"}`,
     ],
+    [
+      "a repeated class goes together with the line continuation before it",
+      ` className={"p-2 \\\n p-4"}`,
+      ` className={"p-6"}`,
+    ],
     ["a missing className is added", ` id="x"`, ` id="x" className="p-6"`],
   ])("%s", (_name, before, after) => {
     expect(edit(component(before), padding6)).toEqual({
@@ -111,6 +116,43 @@ describe("cn() and the like", () => {
       kind: "written",
       source: component(` className={cn("a", "p-4 b px-6", className)}`),
     });
+  });
+
+  test.each([
+    ["px-2 p-4", "p-4 px-6"],
+    ["a px-2 p-4 px-3 b", "a p-4 b px-6"],
+    ["px-2 p-5", "p-5 px-6"],
+    ["p-4 px-2 b", "p-4 px-6 b"],
+  ])("a narrow class in %j does not stay before a broader one", (before, after) => {
+    expect(
+      edit(component(` className={cn("${before}")}`), { property: "paddingX", token: "6" }),
+    ).toEqual({ kind: "written", source: component(` className={cn("${after}")}`) });
+  });
+
+  test.each([`cn("px-2", "p-4")`, `cn("px-2", "p-5")`, `cn("a", \`p-4 \${on}\`)`])(
+    "a narrow class is not written where a broader one follows it in %s",
+    (value) => {
+      expect(
+        edit(component(` className={${value}}`), { property: "paddingX", token: "6" }),
+      ).toEqual({ kind: "unsupported", reason: "covered-class" });
+    },
+  );
+
+  test.each([`"px-3 py-2 p-4"`, `"px-3 py-2", "p-4"`, `"p-4 px-3", on && "py-2"`])(
+    "a broad class is written in cn(%s), where the narrow ones do not hide it",
+    (value) => {
+      const source = component(` className={cn(${value})}`);
+      expect(edit(source, padding6)).toEqual({
+        kind: "written",
+        source: source.replace("p-4", "p-6"),
+      });
+    },
+  );
+
+  test("a narrow class is not written under a broader one with !", () => {
+    expect(
+      edit(component(` className={cn("a", "!p-2")}`), { property: "paddingX", token: "6" }),
+    ).toEqual({ kind: "unsupported", reason: "modified-class" });
   });
 
   test("a template string with values takes no class, and the next string does", () => {
@@ -247,6 +289,11 @@ test.each([
   ["computed-class-name", component(' className={cn(on && "a")}')],
   ["computed-class-name", component(` className={cn('a', \`p-4 \${on}\`)}`)],
   ["computed-class-name", component(` className={cn('a', \`b \${on} p-4\`)}`)],
+  ["computed-class-name", component(` className={cn('a', \`p-\${on}\`)}`)],
+  ["unlisted-class", component(' className="p-5"')],
+  ["covered-class", component(' className="px-3 py-2"')],
+  ["covered-class", component(' className={cn("p-4 px-3", "py-5")}')],
+  ["modified-class", component(' className="!p-5"')],
   ["modified-class", component(' className="a !p-2"')],
   ["modified-class", component(' className={cn("a", "p-2!")}')],
   ["class-name-from-spread", component(" {...props}")],
@@ -254,6 +301,30 @@ test.each([
   ["no-element", "const A = () => <b />;"],
 ])("%s is reported for %s", (reason, source) => {
   expect(edit(source, padding6)).toEqual({ kind: "unsupported", reason });
+});
+
+test("strings inside a template string are read, and only the whole string takes the class", () => {
+  const source = component(` className={cn("a", \`b \${on ? "p-2" : "p-4"}\`)}`);
+  expect(edit(source, padding6)).toMatchObject({
+    kind: "ambiguous",
+    lists: [
+      { conditions: ["on"], partial: true },
+      { conditions: ["!(on)"], partial: true },
+      { conditions: [] },
+    ],
+  });
+});
+
+test("a shorthand key is read", () => {
+  const source = component(` className={clsx("a", { rounded })}`);
+  const radius = new Set(["DEFAULT", "card"]);
+  const change = { property: "radius", token: "card", offset: source.indexOf("<p") } as const;
+  expect(
+    writeStyle({ path: "src/Example.tsx", source }, change, { ...tokens, radius }),
+  ).toMatchObject({
+    kind: "ambiguous",
+    lists: [{ conditions: ["rounded"], partial: true }, { conditions: [] }],
+  });
 });
 
 test.each(["999", "[13px]", "[1px] hidden p-[2px]"])(

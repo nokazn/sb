@@ -1,11 +1,15 @@
 import {
+  broaderPropertyOf,
+  canStartClassOf,
   classNameOf,
   hasToken,
   modifiedStylePropertyOf,
+  narrowerPropertiesOf,
   placeOf,
   type StyleProperty,
   stylePropertyOf,
   type TokenNames,
+  unlistedStylePropertyOf,
 } from "../core/style.ts";
 import { type ClassList, findClassNameAttribute, readClassLists } from "./class-lists.ts";
 import { attributeInsertionPoint, hostElements, parseJsx } from "./parse-jsx.ts";
@@ -34,6 +38,10 @@ type UnsupportedReason =
   | "class-name-from-spread"
   /** The property has `!` or a second value, as in `bg-primary/50`, which a token cannot replace. */
   | "modified-class"
+  /** The property has a spacing that is not among the tokens, as in `p-5`. */
+  | "unlisted-class"
+  /** Other classes set all of the property after it, as `p-4` does for `px` and `px-3 py-2` for `p`. */
+  | "covered-class"
   /** No string in `className` takes the class in every case. */
   | "computed-class-name";
 
@@ -44,8 +52,12 @@ type ClassInList = { readonly start: number; readonly end: number; readonly name
 /** A class list and what it does to the property that is edited. */
 type ListUse = {
   readonly list: ClassList;
+  /** All classes in the list, with the property each one sets to a plain value. */
+  readonly classes: readonly (ClassInList & { readonly sets: StyleProperty | undefined })[];
   /** The classes that set the property and can be replaced. */
   readonly setting: readonly ClassInList[];
+  /** Whether a broader class follows one of those, as in `px-2 p-4`, where `cn()` drops `px-2`. */
+  readonly beforeBroader: boolean;
   /** Why a token written to this list would not show. */
   readonly obstacle: UnsupportedReason | undefined;
 };
@@ -73,11 +85,25 @@ const replaceClasses = (source: string, classes: readonly ClassInList[], classNa
     return source;
   }
   const withoutOthers = others.toReversed().reduce((text, { start, end }) => {
-    const space = /\s*$/u.exec(text.slice(0, start))?.[0].length ?? 0;
+    const space = /(?:\\\r?\n|\s)*$/u.exec(text.slice(0, start))?.[0].length ?? 0;
     return splice(text, { start: start - space, end }, "");
   }, source);
   return splice(withoutOthers, first, className);
 };
+
+/** Puts the class after all others, and drops the ones that set the property. */
+const moveToEnd = (
+  source: string,
+  { end, classes }: { end: number; classes: readonly ClassInList[] },
+  className: string,
+) =>
+  classes.toReversed().reduce(
+    (text, { start, end: classEnd }) => {
+      const space = /^(?:\\\r?\n|\s)*/u.exec(text.slice(classEnd))?.[0].length ?? 0;
+      return splice(text, { start, end: classEnd + space }, "");
+    },
+    splice(source, { start: end, end }, ` ${className}`),
+  );
 
 const addClass = (source: string, list: ClassList, { property, className }: NewClass) => {
   const classes = classesOf(source, list);
@@ -92,7 +118,15 @@ const addClass = (source: string, list: ClassList, { property, className }: NewC
 };
 
 /** The source with the class in the list, in place of the classes that set the property. */
-const writeToList = (source: string, { list, setting }: ListUse, added: NewClass) => {
+const writeToList = (
+  source: string,
+  { list, setting, beforeBroader }: ListUse,
+  added: NewClass,
+) => {
+  const last = classesOf(source, list).at(-1);
+  if (beforeBroader && last) {
+    return moveToEnd(source, { end: last.end, classes: setting }, added.className);
+  }
   const text = list.unquoted
     ? splice(source, list, `"${source.slice(list.start, list.end)}"`)
     : source;
@@ -114,21 +148,47 @@ const isWritable = (className: string, { property, token }: StyleEdit, tokens: T
   stylePropertyOf(className, tokens) === property &&
   !/["'`\\&$]/u.test(className);
 
+/** Whether the list ends in the start of a class that a value completes, as in `p-${size}`. */
+const endsInStartOf = (
+  property: StyleProperty,
+  source: string,
+  { list, last }: { list: ClassList; last: ClassInList | undefined },
+) =>
+  list.partial === true &&
+  last?.end === list.end &&
+  source.startsWith("${", list.end) &&
+  canStartClassOf(property, last.name);
+
 const useOf = (
   source: string,
   { list, property }: { list: ClassList; property: StyleProperty },
   tokens: TokenNames,
 ): ListUse => {
-  const classes = classesOf(source, list);
+  const classes = classesOf(source, list).map(({ name, start, end }) => ({
+    name,
+    start,
+    end,
+    sets: stylePropertyOf(name, tokens) ?? unlistedStylePropertyOf(name, tokens),
+  }));
   const setting = classes.filter(({ name }) => stylePropertyOf(name, tokens) === property);
-  if (classes.some(({ name }) => modifiedStylePropertyOf(name, tokens) === property)) {
-    return { list, setting, obstacle: "modified-class" };
+  const broader = broaderPropertyOf(property);
+  const [first] = setting;
+  const beforeBroader =
+    broader !== undefined &&
+    first !== undefined &&
+    classes.some(({ sets, start }) => start > first.start && sets === broader);
+  const use = { list, classes, setting, beforeBroader };
+  const modified = classes.map(({ name }) => modifiedStylePropertyOf(name, tokens));
+  if (modified.some((name) => name !== undefined && (name === property || name === broader))) {
+    return { ...use, obstacle: "modified-class" };
   }
-  return {
-    list,
-    setting,
-    obstacle: list.partial && setting.length > 0 ? "computed-class-name" : undefined,
-  };
+  if (classes.some(({ name }) => unlistedStylePropertyOf(name, tokens) === property)) {
+    return { ...use, obstacle: "unlisted-class" };
+  }
+  const isComputed =
+    (list.partial && setting.length > 0) ||
+    endsInStartOf(property, source, { list, last: classes.at(-1) });
+  return { ...use, obstacle: isComputed ? "computed-class-name" : undefined };
 };
 
 const isAlwaysOn = ({ list }: ListUse) => list.conditions.length === 0;
@@ -154,6 +214,22 @@ const candidatesOf = (
   return [...new Map(candidates.map((use) => [use.list.start, use])).values()];
 };
 
+/** Whether classes that are always on and come after the new one leave nothing of it to see. */
+const isCovered = (uses: readonly ListUse[], target: ListUse, property: StyleProperty) => {
+  const [replaced] = target.setting;
+  const laterInList = target.classes.filter(({ start }) => !replaced || start > replaced.start);
+  const laterLists = uses.slice(uses.indexOf(target) + 1).filter(isAlwaysOn);
+  const setLater = laterLists.flatMap(({ classes }) => classes.map(({ sets }) => sets));
+  const broader = broaderPropertyOf(property);
+  // In its own list, a narrow class is written after the broader ones.
+  if (broader !== undefined) {
+    return setLater.includes(broader);
+  }
+  const setAfter = new Set([...laterInList.map(({ sets }) => sets), ...setLater]);
+  const narrower = narrowerPropertiesOf(property);
+  return narrower.length > 0 && narrower.every((name) => setAfter.has(name));
+};
+
 const writeToClassName = (
   source: string,
   { uses, edit }: { uses: readonly ListUse[]; edit: StyleEdit },
@@ -171,6 +247,9 @@ const writeToClassName = (
   }
   if (edit.list === undefined && (others.length > 0 || !isAlwaysOn(target))) {
     return { kind: "ambiguous", lists: candidates.map(({ list }) => list) };
+  }
+  if (isCovered(uses, target, edit.property)) {
+    return unsupported("covered-class");
   }
   return {
     kind: "written",

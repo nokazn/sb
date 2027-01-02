@@ -13,8 +13,8 @@ type StylePropertySpec = {
   readonly kind: TokenKind;
   /** Other utilities use the root too, so an arbitrary value counts only when it reads as the kind's type. */
   readonly sharedRoot?: boolean;
-  /** The property is part of a broader one, as `px` is of `p`. */
-  readonly partOfBroader?: boolean;
+  /** The broader property that this one is part of, as `px` is of `p`. */
+  readonly partOf?: "padding";
 };
 
 const styleProperties = {
@@ -22,8 +22,8 @@ const styleProperties = {
   textColor: { root: "text", kind: "color", sharedRoot: true },
   borderColor: { root: "border", kind: "color", sharedRoot: true },
   padding: { root: "p", kind: "spacing" },
-  paddingX: { root: "px", kind: "spacing", partOfBroader: true },
-  paddingY: { root: "py", kind: "spacing", partOfBroader: true },
+  paddingX: { root: "px", kind: "spacing", partOf: "padding" },
+  paddingY: { root: "py", kind: "spacing", partOf: "padding" },
   gap: { root: "gap", kind: "spacing" },
   radius: { root: "rounded", kind: "radius" },
   fontSize: { root: "text", kind: "fontSize", sharedRoot: true },
@@ -44,9 +44,12 @@ const keywords: Readonly<Record<TokenKind, ReadonlySet<string>>> = {
   fontSize: new Set(),
 };
 
-/** A bare `var()` counts as a color, because that is how Tailwind reads it after a shared root. */
+/**
+ * A bare `var()` counts as a color, because that is how Tailwind reads it after a shared root. So
+ * does a word such as `red`, unless it is a position, a size or a width.
+ */
 const colorPattern =
-  /^(?:color:.*|var\(.*\)|#[\da-f]{3,8}|(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|color-mix|light-dark)\(.*\)|transparent|currentcolor)$/iu;
+  /^(?:color:.*|(?!(?:auto|bottom|center|contain|cover|large|larger|left|medium|right|small|smaller|thick|thin|top)$)[a-z]+|var\(.*\)|#[\da-f]{3,8}|(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|color-mix|light-dark)\(.*\))$/iu;
 const lengthPattern =
   /^(?:length:.*|0|-?(?:\d+\.?\d*|\.\d+)(?:[a-z]+|%)|(?:calc|clamp|min|max)\(.*\))$/iu;
 
@@ -89,6 +92,29 @@ export const stylePropertyOf = (className: string, tokens: TokenNames): StylePro
     );
   });
 
+/** Spacing that Tailwind computes from `--spacing`, so it works without a token of its own. */
+const computedSpacingPattern = /^(?:\d+(?:\.\d+)?|px)$/u;
+
+/** The property that a class sets to a spacing outside the tokens, as `p-5` may. */
+export const unlistedStylePropertyOf = (
+  className: string,
+  tokens: TokenNames,
+): StyleProperty | undefined =>
+  stylePropertyNames.find((property) => {
+    const { root, kind } = styleProperties[property];
+    const value = className.slice(root.length + 1);
+    return (
+      kind === "spacing" &&
+      className.startsWith(`${root}-`) &&
+      computedSpacingPattern.test(value) &&
+      !tokens.spacing.has(value)
+    );
+  });
+
+/** Whether `start`, the written part of a class such as `p-${size}`, can become a class of the property. */
+export const canStartClassOf = (property: StyleProperty, start: string): boolean =>
+  start.startsWith(`${styleProperties[property].root}-`);
+
 /**
  * The property that a class sets together with something a token alone cannot say: `!` as in
  * `!p-2`, or a second value as in `bg-primary/50` and `text-sm/6`.
@@ -100,17 +126,27 @@ export const modifiedStylePropertyOf = (
   const plain = className
     .replace(/^!|!$/u, "")
     .replace(/\/(?:[\w.%-]+|\[[^\]]+\]|\([^)]+\))$/u, "");
-  return plain === className ? undefined : stylePropertyOf(plain, tokens);
+  return plain === className
+    ? undefined
+    : (stylePropertyOf(plain, tokens) ?? unlistedStylePropertyOf(plain, tokens));
+};
+
+/** The properties that together set all that this one does, as `px` and `py` do for `p`. */
+export const narrowerPropertiesOf = (property: StyleProperty): readonly StyleProperty[] =>
+  stylePropertyNames.filter((name) => broaderPropertyOf(name) === property);
+
+/** The property that sets this one too, as `p` sets what `px` does. */
+export const broaderPropertyOf = (property: StyleProperty): StyleProperty | undefined => {
+  const { partOf }: StylePropertySpec = styleProperties[property];
+  return partOf;
 };
 
 /**
  * Where a new class goes among the others. `tailwind-merge` drops a class when a broader one
  * follows it, so a broad class such as `p-4` goes first and a narrow one such as `px-4` last.
  */
-export const placeOf = (property: StyleProperty): "first" | "last" => {
-  const { partOfBroader = false }: StylePropertySpec = styleProperties[property];
-  return partOfBroader ? "last" : "first";
-};
+export const placeOf = (property: StyleProperty): "first" | "last" =>
+  broaderPropertyOf(property) ? "last" : "first";
 
 /** Whether the theme has the token for the property. */
 export const hasToken = (property: StyleProperty, token: string, tokens: TokenNames): boolean =>

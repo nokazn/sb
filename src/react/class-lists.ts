@@ -19,7 +19,7 @@ export type ClassList = {
   readonly end: number;
   /** Set for an object key without quotes, such as `rounded`. Another class may need the quotes. */
   readonly unquoted?: true;
-  /** Set for a piece of a template string with values in it. It is read, but never written. */
+  /** Set for a piece of a template string with values in it, and for a key such as `{ flex }`. It is read, but never written. */
   readonly partial?: true;
   /** What has to hold for the classes to apply, as code such as `elevated` or `variant: danger`. */
   readonly conditions: readonly string[];
@@ -108,11 +108,14 @@ const readKeys = (
   context: Context,
 ): readonly ClassList[] =>
   object.properties.flatMap((property): readonly ClassList[] => {
-    if (property.type !== "Property" || property.computed || property.shorthand) {
+    if (property.type !== "Property" || property.computed) {
       return [];
     }
     const { key, value } = property;
     const keyConditions = [...conditions, textOf(context, value)];
+    if (property.shorthand) {
+      return [{ start: key.start, end: key.end, conditions: keyConditions, partial: true }];
+    }
     return key.type === "Identifier"
       ? [{ start: key.start, end: key.end, conditions: keyConditions, unquoted: true }]
       : readValue(key.type === "Literal" ? key : undefined, keyConditions, context);
@@ -194,21 +197,45 @@ const readConditional = (
   ];
 };
 
+const readLiteral = (
+  { start, end, value }: Extract<Value, { type: "Literal" }>,
+  conditions: readonly string[],
+): readonly ClassList[] =>
+  typeof value === "string" ? [{ start: start + 1, end: end - 1, conditions }] : [];
+
+/** The class lists in a value inside a template string. */
+const readPiece = (
+  value: Value,
+  conditions: readonly string[],
+  context: Context,
+): readonly ClassList[] =>
+  readValue(value, conditions, context).map(({ start, end, conditions: needed }) => ({
+    start,
+    end,
+    conditions: needed,
+    partial: true,
+  }));
+
 const readTemplate = (
   { start, end, expressions, quasis }: TemplateLiteral,
   conditions: readonly string[],
+  context: Context,
 ): readonly ClassList[] => {
   if (expressions.length === 0) {
     return [{ start: start + 1, end: end - 1, conditions }];
   }
   // In TypeScript files the parser counts the delimiters, such as `}` and `${`, as part of a piece.
   const delimiters = quasis[0]?.start === start ? { before: 1, after: "${".length } : undefined;
-  return quasis.map((quasi) => ({
+  const pieces = quasis.map((quasi): ClassList => ({
     start: quasi.start + (delimiters?.before ?? 0),
     end: quasi.end - (quasi.tail ? (delimiters?.before ?? 0) : (delimiters?.after ?? 0)),
     partial: true,
     conditions,
   }));
+  return [
+    ...pieces,
+    ...expressions.flatMap((expression) => readPiece(expression, conditions, context)),
+  ];
 };
 
 /** The class lists written out in a value. Parts computed in another way are left out. */
@@ -220,11 +247,9 @@ const readValue = (
   const value = withoutTypes(typedValue);
   switch (value?.type) {
     case "Literal":
-      return typeof value.value === "string"
-        ? [{ start: value.start + 1, end: value.end - 1, conditions }]
-        : [];
+      return readLiteral(value, conditions);
     case "TemplateLiteral":
-      return readTemplate(value, conditions);
+      return readTemplate(value, conditions, context);
     case "LogicalExpression":
       return readLogical(value, conditions, context);
     case "ConditionalExpression":
