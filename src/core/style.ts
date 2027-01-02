@@ -131,9 +131,34 @@ export const modifiedStylePropertyOf = (
     : (stylePropertyOf(plain, tokens) ?? unlistedStylePropertyOf(plain, tokens));
 };
 
-/** The properties that together set all that this one does, as `px` and `py` do for `p`. */
-export const narrowerPropertiesOf = (property: StyleProperty): readonly StyleProperty[] =>
-  stylePropertyNames.filter((name) => broaderPropertyOf(name) === property);
+/** The sides that together make up a property, as roots of the classes that set them. */
+const sidesOf: Partial<Record<StyleProperty, readonly (readonly string[])[]>> = {
+  paddingX: [
+    ["pl", "pr"],
+    ["ps", "pe"],
+  ],
+  paddingY: [["pt", "pb"]],
+};
+
+const areSidesSet = (property: StyleProperty, classNames: readonly string[]): boolean =>
+  (sidesOf[property] ?? []).some((sides) =>
+    sides.every((side) => classNames.some((name) => name.startsWith(`${side}-`))),
+  );
+
+/** Whether narrower classes together set all that the property does, as `px-3 py-2` do for `p`. */
+export const isSetInParts = (
+  property: StyleProperty,
+  classNames: readonly string[],
+  tokens: TokenNames,
+): boolean => {
+  const isSet = (part: StyleProperty) =>
+    areSidesSet(part, classNames) ||
+    classNames.some(
+      (name) => (stylePropertyOf(name, tokens) ?? unlistedStylePropertyOf(name, tokens)) === part,
+    );
+  const parts = stylePropertyNames.filter((name) => broaderPropertyOf(name) === property);
+  return parts.length > 0 ? parts.every(isSet) : areSidesSet(property, classNames);
+};
 
 /** The property that sets this one too, as `p` sets what `px` does. */
 export const broaderPropertyOf = (property: StyleProperty): StyleProperty | undefined => {

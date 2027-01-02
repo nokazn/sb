@@ -3,8 +3,8 @@ import {
   canStartClassOf,
   classNameOf,
   hasToken,
+  isSetInParts,
   modifiedStylePropertyOf,
-  narrowerPropertiesOf,
   placeOf,
   type StyleProperty,
   stylePropertyOf,
@@ -25,7 +25,10 @@ export type StyleEdit = {
 
 export type StyleWriteResult =
   | { readonly kind: "written"; readonly source: string }
-  /** Several class lists set the property, or one does in some states only, as in a `cva()`. */
+  /**
+   * Several class lists set the property, or one does in some states only, as in a `cva()`. A
+   * single list that is always on means that other classes hide the property in some states.
+   */
   | { readonly kind: "ambiguous"; readonly lists: readonly ClassList[] }
   | { readonly kind: "unsupported"; readonly reason: UnsupportedReason };
 
@@ -214,43 +217,61 @@ const candidatesOf = (
   return [...new Map(candidates.map((use) => [use.list.start, use])).values()];
 };
 
-/** Whether classes that are always on and come after the new one leave nothing of it to see. */
-const isCovered = (uses: readonly ListUse[], target: ListUse, property: StyleProperty) => {
+/** In which states the classes after the new one leave nothing of it to see. */
+const coverageOf = (
+  { uses, target }: { uses: readonly ListUse[]; target: ListUse },
+  property: StyleProperty,
+  tokens: TokenNames,
+): "always" | "sometimes" | "never" => {
+  const broader = broaderPropertyOf(property);
+  const hides = (lists: readonly ListUse[], inSameList: readonly ClassInList[] = []) => {
+    const classes = lists.flatMap((use) => use.classes);
+    const names = [...inSameList, ...classes].map(({ name }) => name);
+    return (
+      classes.some(({ sets }) => sets === property || (broader && sets === broader)) ||
+      isSetInParts(property, names, tokens)
+    );
+  };
   const [replaced] = target.setting;
   const laterInList = target.classes.filter(({ start }) => !replaced || start > replaced.start);
-  const laterLists = uses.slice(uses.indexOf(target) + 1).filter(isAlwaysOn);
-  const setLater = laterLists.flatMap(({ classes }) => classes.map(({ sets }) => sets));
-  const broader = broaderPropertyOf(property);
-  // In its own list, a narrow class is written after the broader ones.
-  if (broader !== undefined) {
-    return setLater.includes(broader);
+  const laterLists = uses.slice(uses.indexOf(target) + 1);
+  if (hides(laterLists.filter(isAlwaysOn), laterInList)) {
+    return "always";
   }
-  const setAfter = new Set([...laterInList.map(({ sets }) => sets), ...setLater]);
-  const narrower = narrowerPropertiesOf(property);
-  return narrower.length > 0 && narrower.every((name) => setAfter.has(name));
+  return laterLists.some((use) => !isAlwaysOn(use) && hides([use])) ? "sometimes" : "never";
 };
+
+/** What keeps an edit from showing: in the lists that are always on, and in the chosen one. */
+const obstacleTo = (uses: readonly ListUse[], chosen: ListUse | undefined) =>
+  [...(chosen ? [chosen] : []), ...uses.filter(isAlwaysOn)].find((use) => use.obstacle)?.obstacle;
 
 const writeToClassName = (
   source: string,
   { uses, edit }: { uses: readonly ListUse[]; edit: StyleEdit },
-  className: string,
+  tokens: TokenNames,
 ): StyleWriteResult => {
   const candidates = candidatesOf(uses, edit);
   const [target, ...others] = candidates;
   if (!target) {
     return unsupported("computed-class-name");
   }
-  const inForce = edit.list === undefined ? [] : [target];
-  const obstacle = [...inForce, ...uses.filter(isAlwaysOn)].find((use) => use.obstacle)?.obstacle;
+  const obstacle = obstacleTo(uses, edit.list === undefined ? undefined : target);
   if (obstacle) {
     return unsupported(obstacle);
   }
-  if (edit.list === undefined && (others.length > 0 || !isAlwaysOn(target))) {
-    return { kind: "ambiguous", lists: candidates.map(({ list }) => list) };
+  const isChosen = edit.list !== undefined;
+  const ambiguous = { kind: "ambiguous", lists: candidates.map(({ list }) => list) } as const;
+  if (!isChosen && (others.length > 0 || !isAlwaysOn(target))) {
+    return ambiguous;
   }
-  if (isCovered(uses, target, edit.property)) {
+  const coverage = coverageOf({ uses, target }, edit.property, tokens);
+  if (coverage === "always") {
     return unsupported("covered-class");
   }
+  if (coverage === "sometimes" && !isChosen) {
+    return ambiguous;
+  }
+  const className = classNameOf(edit.property, edit.token);
   return {
     kind: "written",
     source: writeToList(source, target, { property: edit.property, className }),
@@ -292,5 +313,5 @@ export const writeStyle = (
   const uses = readClassLists(source, program, attribute).map((list) =>
     useOf(source, { list, property: edit.property }, tokens),
   );
-  return writeToClassName(source, { uses, edit }, className);
+  return writeToClassName(source, { uses, edit }, tokens);
 };

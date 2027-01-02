@@ -303,6 +303,40 @@ test.each([
   expect(edit(source, padding6)).toEqual({ kind: "unsupported", reason });
 });
 
+test.each([
+  ["padding", `"a", on && "px-3 py-2"`],
+  ["padding", `"py-2", on ? "px-3 py-1" : "a"`],
+  ["paddingX", `"px-2", on ? "p-4" : "p-3"`],
+] as const)("%s in cn(%s) is asked about, and the answer is written", (property, value) => {
+  const source = component(` className={cn(${value})}`);
+  const list = source.indexOf('"') + 1;
+  const change = { property, token: "6" } as const;
+  expect(edit(source, change)).toMatchObject({
+    kind: "ambiguous",
+    lists: [{ start: list, conditions: [] }],
+  });
+  expect(edit(source, { ...change, list })).toMatchObject({ kind: "written" });
+});
+
+test("a choice that a later class always overrides is refused", () => {
+  const source = component(` className={cn(on && "p-2", "p-4")}`);
+  expect(edit(source, { ...padding6, list: source.indexOf("p-2") })).toEqual({
+    kind: "unsupported",
+    reason: "covered-class",
+  });
+});
+
+test.each([
+  ["padding", "py-2 pr-8 pl-2"],
+  ["padding", "px-2 pt-1 pb-3"],
+  ["paddingX", "ps-2 pe-4"],
+] as const)("%s is refused where single sides set all of it in %j", (property, classes) => {
+  expect(edit(component(` className="${classes}"`), { property, token: "6" })).toEqual({
+    kind: "unsupported",
+    reason: "covered-class",
+  });
+});
+
 test("strings inside a template string are read, and only the whole string takes the class", () => {
   const source = component(` className={cn("a", \`b \${on ? "p-2" : "p-4"}\`)}`);
   expect(edit(source, padding6)).toMatchObject({
