@@ -1,0 +1,10 @@
+@import "tailwindcss" source(none);
+@source ".";
+
+@theme {
+  --color-primary: #2563eb;
+  --color-danger: #dc2626;
+  --color-surface: #f8fafc;
+  --color-border: #cbd5e1;
+  --radius-card: 0.5rem;
+}
