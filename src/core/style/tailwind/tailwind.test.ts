@@ -100,6 +100,30 @@ test("a prefix and `important` in the configuration of Tailwind 3 are respected"
   expect(prefixed.canStartClassOf("padding", "tw-p-")).toBe(true);
 });
 
+test("a prefix in the stylesheet of Tailwind 4 is respected", async () => {
+  const prefixed = await loadTailwindV4Styles(
+    `@import "tailwindcss" source(none) prefix(tw);`,
+    path.resolve("examples"),
+  );
+  expect(prefixed.effectOf("tw:p-4")).toMatchObject({ property: "padding", isModified: false });
+  expect(prefixed.effectOf("p-4")).toBeUndefined();
+  expect(prefixed.classesOf("padding")).toContain("tw:p-4");
+  expect(prefixed.canStartClassOf("padding", "tw:p-")).toBe(true);
+});
+
+test("a plugin of Tailwind 3 can give several classes the same rule", () => {
+  const grouped = loadTailwindV3Styles({
+    content: [],
+    plugins: [
+      (api: PluginAPI) => {
+        api.addUtilities({ ".snug, .tight": { padding: "1px" } });
+      },
+    ],
+  });
+  expect(grouped.effectOf("snug")?.property).toBe("padding");
+  expect(grouped.effectOf("tight")?.property).toBe("padding");
+});
+
 describe.each([
   {
     version: "v3",

@@ -7,7 +7,11 @@ export type Context = {
 };
 
 export type CssNode =
-  | { readonly type: "rule"; readonly selector: string; readonly nodes: readonly CssNode[] }
+  | {
+      readonly type: "rule";
+      readonly selectors: readonly string[];
+      readonly nodes: readonly CssNode[];
+    }
   | { readonly type: "decl"; readonly prop: string; readonly important?: boolean }
   | { readonly type: "atrule"; readonly name: string }
   | { readonly type: "comment" };

@@ -32,6 +32,10 @@ const hasNestedRules = (node: AstNode) =>
 const hasModifier = (candidate: Candidate) =>
   candidate.important || ("modifier" in candidate && candidate.modifier !== null);
 
+/** Tailwind lists its classes without the prefix that the stylesheet asks for. */
+const withPrefix = ({ theme }: DesignSystem, name: string) =>
+  theme.prefix === null ? name : `${theme.prefix}:${name}`;
+
 const describeClass = (
   design: DesignSystem,
   listed: ReadonlySet<string>,
@@ -47,7 +51,10 @@ const describeClass = (
             hasOtherRules: hasNestedRules(compiled.node),
             // Tailwind parses `w-1/2` with a modifier too, but it is a value of its own, and is in the list.
             isModified: !listed.has(className) && hasModifier(candidate),
-            roots: candidate.kind === candidateKind.functional ? [candidate.root] : [],
+            roots:
+              candidate.kind === candidateKind.functional
+                ? [withPrefix(design, candidate.root)]
+                : [],
           };
     }
   }
@@ -63,7 +70,7 @@ const describeClass = (
  */
 export const loadTailwindV4Styles = async (css: string, base: string): Promise<ClassStyles> => {
   const design = await loadDesignSystem(css, { base });
-  const classNames = design.getClassList().map(([name]) => name);
+  const classNames = design.getClassList().map(([name]) => withPrefix(design, name));
   const listed = new Set(classNames);
   return createClassStyles(classNames, (className) => describeClass(design, listed, className));
 };

@@ -18,7 +18,7 @@ const nodesOf = (context: Context, className: string): readonly CssNode[] =>
   generateRules(new Set([className]), context).map(([, node]) => node);
 
 const isOnElement = (node: CssNode, className: string) =>
-  node.type === "rule" && node.selector === asClass(className);
+  node.type === "rule" && node.selectors.includes(asClass(className));
 
 const isNested = (node: CssNode) =>
   node.type === "rule" || (node.type === "atrule" && node.name !== defaultsMark);
