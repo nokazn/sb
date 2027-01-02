@@ -28,6 +28,18 @@
       {
         "selector": "VariableDeclarator > FunctionExpression[generator=false]",
         "message": "Use an arrow function."
+      },
+      {
+        "selector": "CallExpression[callee.property.name=/^(filter|flatMap)$/][callee.object.callee.property.name='filter']",
+        "message": "Use one `flatMap` that returns `[]` for the items to leave out."
+      },
+      {
+        "selector": "CallExpression[callee.property.name='filter'][callee.object.callee.property.name='flatMap']",
+        "message": "Leave the items out in the `flatMap` itself, by returning `[]`."
+      },
+      {
+        "selector": "BinaryExpression[operator=/^[!=]==$/]:not([left.type='UnaryExpression']):not([left.name='type']):not([left.property.name='type']):not([left.expression.property.name='type']) > Literal.right[raw=/^['\"]./]",
+        "message": "Compare with a constant from an `as const` object, not with a string literal."
       }
     ],
     "eslint/complexity": [
@@ -40,9 +52,11 @@
     "eslint/default-case-last": "error",
     "eslint/eqeqeq": "error",
     "eslint/func-style": ["error", "expression"],
+    "eslint/max-depth": ["error", 2],
     "eslint/max-params": "error",
     "eslint/no-await-in-loop": "off",
     "eslint/no-div-regex": "error",
+    "eslint/no-else-return": ["error", { "allowElseIf": false }],
     "eslint/no-empty": "error",
     "eslint/no-implicit-coercion": "error",
     "eslint/no-implicit-globals": "error",
