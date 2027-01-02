@@ -22,6 +22,10 @@
     "test:e2e": "playwright test",
     "type-check": "tsc"
   },
+  "dependencies": {
+    "magic-string": "1.5.4",
+    "oxc-parser": "0.165.1"
+  },
   "devDependencies": {
     "@playwright/test": "1.63.0",
     "@storybook/react-vite": "11.1.0",
