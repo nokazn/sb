@@ -1,19 +1,15 @@
-import type { Meta, StoryObj } from "@storybook/react-vite";
-
+import preview from "../../.storybook/preview.ts";
 import { Button } from "./Button.tsx";
 
-const meta = {
+const meta = preview.meta({
   title: "Examples/Button",
   component: Button,
-} satisfies Meta<typeof Button>;
-export default meta;
+});
 
-type Story = StoryObj<typeof meta>;
-
-export const Primary: Story = {
+export const Primary = meta.story({
   args: { children: "Save" },
-};
+});
 
-export const Danger: Story = {
+export const Danger = meta.story({
   args: { children: "Delete", variant: "danger" },
-};
+});

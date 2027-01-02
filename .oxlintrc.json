@@ -161,7 +161,7 @@
   },
   "overrides": [
     {
-      "files": ["**/*.stories.{ts,tsx}", "**/*.config.{js,cjs,mjs,ts,cts,mts}", ".storybook/**"],
+      "files": ["**/*.config.{js,cjs,mjs,ts,cts,mts}", ".storybook/**"],
       "rules": {
         "import/no-default-export": "off"
       }
@@ -198,6 +198,23 @@
                   "**/storybook/**"
                 ],
                 "message": "`src/core` must not depend on React or Storybook."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["**/*.stories.{ts,tsx}"],
+      "rules": {
+        "eslint/no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["@storybook/*"],
+                "importNames": ["Meta", "StoryObj", "StoryFn"],
+                "message": "Write stories in CSF 4: `preview.meta()` and `meta.story()`, without a default export."
               }
             ]
           }

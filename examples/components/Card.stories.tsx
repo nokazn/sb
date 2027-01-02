@@ -1,17 +1,15 @@
-import type { Meta, StoryObj } from "@storybook/react-vite";
-
+import preview from "../../.storybook/preview.ts";
 import { Button } from "./Button.tsx";
 import { Card } from "./Card.tsx";
 import { Text } from "./Text.tsx";
 
-const meta = {
+const meta = preview.meta({
   title: "Examples/Card",
   component: Card,
-} satisfies Meta<typeof Card>;
-export default meta;
+});
 
 /** Other components inside, so one screen mixes several source files. */
-export const WithContent: StoryObj<typeof meta> = {
+export const WithContent = meta.story({
   args: {
     title: "Plan",
     elevated: true,
@@ -22,4 +20,4 @@ export const WithContent: StoryObj<typeof meta> = {
       </>
     ),
   },
-};
+});

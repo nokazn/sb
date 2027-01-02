@@ -1,13 +1,11 @@
-import type { StorybookConfig } from "@storybook/react-vite";
+import { defineMain } from "@storybook/react-vite/node";
 import tailwindcss from "@tailwindcss/vite";
 
-const config: StorybookConfig = {
+export default defineMain({
   stories: ["../examples/**/*.stories.tsx"],
   framework: "@storybook/react-vite",
   viteFinal: (viteConfig) => ({
     ...viteConfig,
     plugins: [...(viteConfig.plugins ?? []), tailwindcss()],
   }),
-};
-
-export default config;
+});

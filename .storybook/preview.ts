@@ -1,7 +1,7 @@
-import type { Preview } from "@storybook/react-vite";
+import { definePreview } from "@storybook/react-vite";
 
 import "../examples/styles.css";
 
-const preview: Preview = {};
-
-export default preview;
+export default definePreview({
+  addons: [],
+});
