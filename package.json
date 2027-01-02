@@ -26,7 +26,8 @@
     "@tailwindcss/node": "4.3.5",
     "csstype": "3.2.4",
     "magic-string": "1.5.4",
-    "oxc-parser": "0.165.1"
+    "oxc-parser": "0.165.1",
+    "tailwindcss-v3": "npm:tailwindcss@3.4.19"
   },
   "devDependencies": {
     "@playwright/test": "1.63.0",

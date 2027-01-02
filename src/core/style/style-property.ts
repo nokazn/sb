@@ -55,11 +55,20 @@ const longhands: ReadonlyMap<string, readonly CssProperty[]> = new Map(
 
 const longhandsOf = (property: string): readonly string[] => longhands.get(property) ?? [property];
 
-/** Whether the declared properties together set all that the property does, as `padding` does for `padding-inline`. */
-export const isCoveredBy = (property: StyleProperty, declared: Iterable<string>): boolean => {
-  const set = new Set([...declared].flatMap(longhandsOf));
-  return longhandsOf(property).every((longhand) => set.has(longhand));
+const areAllIn = (properties: Iterable<string>, others: Iterable<string>): boolean => {
+  const set = new Set([...others].flatMap(longhandsOf));
+  return [...properties].flatMap(longhandsOf).every((longhand) => set.has(longhand));
 };
+
+/** Whether the declared properties together set all that the property does, as `padding` does for `padding-inline`. */
+export const isCoveredBy = (property: StyleProperty, declared: Iterable<string>): boolean =>
+  areAllIn([property], declared);
+
+/** The property that the declared ones set, no more and no less, as `padding-left` and `padding-right` set `padding-inline`. */
+export const findStyleProperty = (declared: readonly string[]): StyleProperty | undefined =>
+  styleProperties.find(
+    (property) => isCoveredBy(property, declared) && areAllIn(declared, [property]),
+  );
 
 /** Whether another property that the editor changes sets this one too, as `padding` does for `padding-inline`. */
 export const isPartOfAnother = (property: StyleProperty): boolean =>
