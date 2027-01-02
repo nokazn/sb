@@ -26,5 +26,11 @@ export const addSourceIds = (
       ` ${sourceIdAttribute}={${JSON.stringify(id)}}`,
     );
   }
-  return { code: edited.toString(), map: edited.generateMap({ source: path, hires: true }) };
+  // Sources in a map are relative to the module's own folder, not to the project root.
+  const map = edited.generateMap({
+    source: path.slice(path.lastIndexOf("/") + 1),
+    includeContent: true,
+    hires: true,
+  });
+  return { code: edited.toString(), map };
 };

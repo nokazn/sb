@@ -22,6 +22,13 @@ test.each([
   ["text-[color:var(--x)]", "textColor"],
   ["text-[13px]", "fontSize"],
   ["bg-[oklch(50%_0.1_20)]", "background"],
+  ["bg-[var(--x)]", "background"],
+  ["bg-(--x)", "background"],
+  ["text-(color:--x)", "textColor"],
+  ["text-(length:--x)", "fontSize"],
+  ["p-(--x)", "padding"],
+  ["bg-transparent", "background"],
+  ["rounded-full", "radius"],
 ])("%s sets %s", (className, property) => {
   expect(stylePropertyOf(className, tokens)).toBe(property);
 });
@@ -33,6 +40,7 @@ test.each([
   "-p-2",
   "bg-cover",
   "bg-[url(a.png)]",
+  "bg-(image:--x)",
   "text-center",
   "border",
   "border-2",

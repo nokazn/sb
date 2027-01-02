@@ -6,13 +6,14 @@ import { addSourceIds } from "./add-source-ids.ts";
 
 /**
  * Ties the elements on the page to the project's JSX while the dev server runs. Builds are left
- * alone. Put it before other plugins: the ids point into the source as it is on disk.
+ * alone, and so are Vitest runs, where the ids would change snapshots on every edit. Put it before
+ * other plugins: the ids point into the source as it is on disk.
  */
 export const sourceIds = (): Plugin => {
   let root = "";
   return {
     name: "visual-editor:source-ids",
-    apply: "serve",
+    apply: (_config, { command, mode }) => command === "serve" && mode !== "test",
     enforce: "pre",
     configResolved: (config) => {
       ({ root } = config);

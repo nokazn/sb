@@ -41,6 +41,14 @@ test("the rest of the code is left as it is", () => {
   expect(addSourceIds(path, source)?.code.replace(/ data-ve-id=\{"[^"]+"\}/u, "")).toBe(source);
 });
 
+test("the source map names the file from its own folder and carries its text", () => {
+  const source = `const A = () => <p />;`;
+  expect(addSourceIds(path, source)?.map).toMatchObject({
+    sources: ["Example.tsx"],
+    sourcesContent: [source],
+  });
+});
+
 test.each([`export const a = 1;`, `const A = () => <Card />;`, `const A = () => <p>;`])(
   "%s is not changed",
   (source) => {

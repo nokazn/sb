@@ -6,6 +6,7 @@ import type {
   Expression,
   JSXAttribute,
   JSXOpeningElement,
+  LogicalExpression,
   ObjectExpression,
   Program,
   TemplateLiteral,
@@ -16,6 +17,10 @@ export type ClassList = {
   /** Where the text between the quotes starts and ends in the source. */
   readonly start: number;
   readonly end: number;
+  /** Set for an object key without quotes, such as `rounded`. Another class may need the quotes. */
+  readonly unquoted?: true;
+  /** Set for a piece of a template string with values in it. It is read, but never written. */
+  readonly partial?: true;
   /** What has to hold for the classes to apply, as code such as `elevated` or `variant: danger`. */
   readonly conditions: readonly string[];
 };
@@ -69,17 +74,26 @@ const findCvaCalls = (program: Program): ReadonlyMap<string, CallExpression> => 
   return calls;
 };
 
+/** The value without the TypeScript around it, as in `"p-4" as const`. */
+const withoutTypes = (value: Value | undefined): Value | undefined =>
+  value?.type === "TSAsExpression" ||
+  value?.type === "TSSatisfiesExpression" ||
+  value?.type === "TSNonNullExpression"
+    ? withoutTypes(value.expression)
+    : value;
+
 /** The properties of an object literal whose names are written out, by name. */
-const propertiesOf = (object: Value | undefined): ReadonlyMap<string, Expression> => {
+const propertiesOf = (value: Value | undefined): ReadonlyMap<string, Expression> => {
+  const object = withoutTypes(value);
   const properties = new Map<string, Expression>();
   if (object?.type === "ObjectExpression") {
     for (const property of object.properties) {
       if (property.type === "Property" && !property.computed) {
-        const { key, value } = property;
+        const { key } = property;
         if (key.type === "Identifier") {
-          properties.set(key.name, value);
+          properties.set(key.name, property.value);
         } else if (key.type === "Literal") {
-          properties.set(String(key.value), value);
+          properties.set(String(key.value), property.value);
         }
       }
     }
@@ -93,15 +107,16 @@ const readKeys = (
   conditions: readonly string[],
   context: Context,
 ): readonly ClassList[] =>
-  object.properties.flatMap((property) =>
-    property.type === "Property" && !property.computed
-      ? readValue(
-          property.key.type === "Literal" ? property.key : undefined,
-          [...conditions, textOf(context, property.value)],
-          context,
-        )
-      : [],
-  );
+  object.properties.flatMap((property): readonly ClassList[] => {
+    if (property.type !== "Property" || property.computed || property.shorthand) {
+      return [];
+    }
+    const { key, value } = property;
+    const keyConditions = [...conditions, textOf(context, value)];
+    return key.type === "Identifier"
+      ? [{ start: key.start, end: key.end, conditions: keyConditions, unquoted: true }]
+      : readValue(key.type === "Literal" ? key : undefined, keyConditions, context);
+  });
 
 const readCva = (
   { arguments: [base, config] }: CallExpression,
@@ -114,7 +129,7 @@ const readCva = (
       readValue(value, [...conditions, `${variant}: ${option}`], context),
     ),
   );
-  const compound = settings.get("compoundVariants");
+  const compound = withoutTypes(settings.get("compoundVariants"));
   const compounds = (compound?.type === "ArrayExpression" ? compound.elements : []).flatMap(
     (element) => {
       const properties = propertiesOf(element ?? undefined);
@@ -141,7 +156,30 @@ const readCall = (
     return call.arguments.flatMap((argument) => readValue(argument, conditions, context));
   }
   const cva = context.cvaCalls.get(name);
-  return cva ? readCva(cva, conditions, context) : [];
+  if (!cva) {
+    return [];
+  }
+  const props = propertiesOf(call.arguments[0]);
+  return [
+    ...readCva(cva, conditions, context),
+    ...readValue(props.get("class") ?? props.get("className"), conditions, context),
+  ];
+};
+
+const readLogical = (
+  { operator, left, right }: LogicalExpression,
+  conditions: readonly string[],
+  context: Context,
+): readonly ClassList[] => {
+  const condition = textOf(context, left);
+  if (operator === "&&") {
+    return readValue(right, [...conditions, condition], context);
+  }
+  const fallback = operator === "??" ? `(${condition}) == null` : `!(${condition})`;
+  return [
+    ...readValue(left, conditions, context),
+    ...readValue(right, [...conditions, fallback], context),
+  ];
 };
 
 const readConditional = (
@@ -156,31 +194,39 @@ const readConditional = (
   ];
 };
 
-const readString = (
-  value: Extract<Expression, { type: "Literal" }> | TemplateLiteral,
+const readTemplate = (
+  { start, end, expressions, quasis }: TemplateLiteral,
   conditions: readonly string[],
 ): readonly ClassList[] => {
-  const isPlain =
-    value.type === "TemplateLiteral"
-      ? value.expressions.length === 0
-      : typeof value.value === "string";
-  return isPlain ? [{ start: value.start + 1, end: value.end - 1, conditions }] : [];
+  if (expressions.length === 0) {
+    return [{ start: start + 1, end: end - 1, conditions }];
+  }
+  // In TypeScript files the parser counts the delimiters, such as `}` and `${`, as part of a piece.
+  const delimiters = quasis[0]?.start === start ? { before: 1, after: "${".length } : undefined;
+  return quasis.map((quasi) => ({
+    start: quasi.start + (delimiters?.before ?? 0),
+    end: quasi.end - (quasi.tail ? (delimiters?.before ?? 0) : (delimiters?.after ?? 0)),
+    partial: true,
+    conditions,
+  }));
 };
 
 /** The class lists written out in a value. Parts computed in another way are left out. */
 const readValue = (
-  value: Value | undefined,
+  typedValue: Value | undefined,
   conditions: readonly string[],
   context: Context,
 ): readonly ClassList[] => {
+  const value = withoutTypes(typedValue);
   switch (value?.type) {
     case "Literal":
-    case "TemplateLiteral":
-      return readString(value, conditions);
-    case "LogicalExpression":
-      return value.operator === "&&"
-        ? readValue(value.right, [...conditions, textOf(context, value.left)], context)
+      return typeof value.value === "string"
+        ? [{ start: value.start + 1, end: value.end - 1, conditions }]
         : [];
+    case "TemplateLiteral":
+      return readTemplate(value, conditions);
+    case "LogicalExpression":
+      return readLogical(value, conditions, context);
     case "ConditionalExpression":
       return readConditional(value, conditions, context);
     case "ArrayExpression":

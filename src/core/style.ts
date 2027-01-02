@@ -13,6 +13,8 @@ type StylePropertySpec = {
   readonly kind: TokenKind;
   /** Other utilities use the root too, so an arbitrary value counts only when it reads as the kind's type. */
   readonly sharedRoot?: boolean;
+  /** The property is part of a broader one, as `px` is of `p`. */
+  readonly partOfBroader?: boolean;
 };
 
 const styleProperties = {
@@ -20,8 +22,8 @@ const styleProperties = {
   textColor: { root: "text", kind: "color", sharedRoot: true },
   borderColor: { root: "border", kind: "color", sharedRoot: true },
   padding: { root: "p", kind: "spacing" },
-  paddingX: { root: "px", kind: "spacing" },
-  paddingY: { root: "py", kind: "spacing" },
+  paddingX: { root: "px", kind: "spacing", partOfBroader: true },
+  paddingY: { root: "py", kind: "spacing", partOfBroader: true },
   gap: { root: "gap", kind: "spacing" },
   radius: { root: "rounded", kind: "radius" },
   fontSize: { root: "text", kind: "fontSize", sharedRoot: true },
@@ -34,13 +36,31 @@ const isStyleProperty = (name: string): name is StyleProperty =>
 
 const stylePropertyNames = Object.keys(styleProperties).filter(isStyleProperty);
 
+/** Values that Tailwind has without a token in the theme. They are read, but never written. */
+const keywords: Readonly<Record<TokenKind, ReadonlySet<string>>> = {
+  color: new Set(["current", "inherit", "transparent"]),
+  spacing: new Set(),
+  radius: new Set(["full", "none"]),
+  fontSize: new Set(),
+};
+
+/** A bare `var()` counts as a color, because that is how Tailwind reads it after a shared root. */
 const colorPattern =
-  /^(?:color:.*|#[\da-f]{3,8}|(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|color-mix|light-dark)\(.*\)|transparent|currentcolor)$/iu;
+  /^(?:color:.*|var\(.*\)|#[\da-f]{3,8}|(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|color-mix|light-dark)\(.*\)|transparent|currentcolor)$/iu;
 const lengthPattern =
   /^(?:length:.*|0|-?(?:\d+\.?\d*|\.\d+)(?:[a-z]+|%)|(?:calc|clamp|min|max)\(.*\))$/iu;
 
 const arbitraryValueFits = (value: string, { kind, sharedRoot = false }: StylePropertySpec) =>
   !sharedRoot || (kind === "color" ? colorPattern : lengthPattern).test(value);
+
+/** The value in `[13px]`, or in `(--x)` and `(color:--x)`, which are short for a `var()`. */
+const arbitraryValueOf = (value: string): string | undefined => {
+  const groups = /^(?:\[(?<value>.+)\]|\((?<hint>[a-z-]+:)?(?<variable>--.+)\))$/u.exec(
+    value,
+  )?.groups;
+  const variable = groups?.["variable"];
+  return variable === undefined ? groups?.["value"] : `${groups?.["hint"] ?? ""}var(${variable})`;
+};
 
 /** Whether `suffix`, the class without its root, is a value of the property. */
 const isValue = (suffix: string, spec: StylePropertySpec, tokens: TokenNames): boolean => {
@@ -51,9 +71,9 @@ const isValue = (suffix: string, spec: StylePropertySpec, tokens: TokenNames): b
     return false;
   }
   const value = suffix.slice(1);
-  const arbitrary = /^\[(?<value>.+)\]$/u.exec(value)?.groups?.["value"];
+  const arbitrary = arbitraryValueOf(value);
   return arbitrary === undefined
-    ? tokens[spec.kind].has(value)
+    ? tokens[spec.kind].has(value) || keywords[spec.kind].has(value)
     : arbitraryValueFits(arbitrary, spec);
 };
 
@@ -68,6 +88,33 @@ export const stylePropertyOf = (className: string, tokens: TokenNames): StylePro
       className.startsWith(spec.root) && isValue(className.slice(spec.root.length), spec, tokens)
     );
   });
+
+/**
+ * The property that a class sets together with something a token alone cannot say: `!` as in
+ * `!p-2`, or a second value as in `bg-primary/50` and `text-sm/6`.
+ */
+export const modifiedStylePropertyOf = (
+  className: string,
+  tokens: TokenNames,
+): StyleProperty | undefined => {
+  const plain = className
+    .replace(/^!|!$/u, "")
+    .replace(/\/(?:[\w.%-]+|\[[^\]]+\]|\([^)]+\))$/u, "");
+  return plain === className ? undefined : stylePropertyOf(plain, tokens);
+};
+
+/**
+ * Where a new class goes among the others. `tailwind-merge` drops a class when a broader one
+ * follows it, so a broad class such as `p-4` goes first and a narrow one such as `px-4` last.
+ */
+export const placeOf = (property: StyleProperty): "first" | "last" => {
+  const { partOfBroader = false }: StylePropertySpec = styleProperties[property];
+  return partOfBroader ? "last" : "first";
+};
+
+/** Whether the theme has the token for the property. */
+export const hasToken = (property: StyleProperty, token: string, tokens: TokenNames): boolean =>
+  tokens[styleProperties[property].kind].has(token);
 
 /** The class that gives a property the value of a token. */
 export const classNameOf = (property: StyleProperty, token: string): string => {

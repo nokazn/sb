@@ -14,18 +14,30 @@ const config: InlineConfig = {
   plugins: [sourceIds()],
 };
 
-test("the dev server serves elements with ids", async () => {
+const serve = async (mode: string) => {
   const server = await createServer({
     ...config,
+    mode,
     server: { middlewareMode: true, ws: false },
     optimizeDeps: { noDiscovery: true },
   });
   try {
-    const result = await server.transformRequest(entry);
-    expect(result?.code).toMatch(/"data-ve-id": "examples\/components\/Text\.tsx:\d+:[\da-f]+"/u);
+    return (await server.transformRequest(entry))?.code;
   } finally {
     await server.close();
   }
+};
+
+test("the dev server serves elements with ids", async () => {
+  expect(await serve("development")).toMatch(
+    /"data-ve-id": "examples\/components\/Text\.tsx:\d+:[\da-f]+"/u,
+  );
+});
+
+test("a Vitest run has no ids", async () => {
+  const code = await serve("test");
+  expect(code).toContain("text-slate-700");
+  expect(code).not.toContain("data-ve-id");
 });
 
 test("a build has no ids", async () => {
